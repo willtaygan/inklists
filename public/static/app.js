@@ -545,6 +545,9 @@ function listMenu(id) {
 }
 /** Lists kept on this phone from before lists could be private have no `shared` until the server sends them again. */
 const SHARED = { me: ['Just me', 'Nobody else sees this list.', 'Only you can see this list'], everyone: ['Everyone', 'Also people who join later.', 'Shared with everyone'], chosen: ['Chosen people', 'Only the people you choose.', 'Shared with chosen people'] };
+/** Questions and changes about sharing one list go one at a time, or a slow Save that was left behind could land after a later one and win. */
+const sharing = new Map();
+const inTurn = (id, work) => { const mine = (sharing.get(id) ?? Promise.resolve()).then(work); sharing.set(id, mine.catch(() => {})); return mine; };
 /** Who sees a list. Asked and changed on the server, so it needs a connection. */
 async function sharingScreen(id) {
   const here = location.hash, { since } = store.meta, rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
@@ -553,7 +556,7 @@ async function sharingScreen(id) {
   let now;
   try {
     await sync(); // the server has to know a list that was just made here
-    now = await api('lists/sharing', { id });
+    now = await inTurn(id, () => api('lists/sharing', { id }));
   } catch (e) {
     if (e.status === 401) return signedOut(since);
     if (location.hash === here) rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => sharingScreen(id) }, 'Try again'));
@@ -574,15 +577,17 @@ async function sharingScreen(id) {
     if (choice === 'chosen' && !data.getAll('person').length) throw new Error('Choose at least one person, or Just me.');
     try {
       unsavedChoice = 'sent'; addStep();
-      await api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }); await sync();
+      await inTurn(id, () => api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }));
     } catch (e) {
       if (e.status === 401) return signedOut(since);
       if (e.status && f.isConnected) unsavedChoice = chosen() !== first; // it said no
       throw e;
     }
+    let heard = true; // saved by now, whatever becomes of asking for the news
+    try { await sync(); } catch (e) { if (e.status === 401) return signedOut(since); heard = false; }
     if (!f.isConnected) return; // left meanwhile: another page may have a choice of its own
     unsavedChoice = false;
-    goAndSay(`#/list/${id}`, `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}`);
+    goAndSay(`#/list/${id}`, heard ? `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}` : 'Saved.');
   }, 'Save', h('div', { role: 'radiogroup', 'aria-label': 'Who sees this list' }, Object.entries(SHARED).filter(([value]) => others.length || value !== 'chosen').map(([value, [title, about]]) =>
     pick('radio', value, now.shared === value, title, h('small', { class: 'soft' }, about)))), names);
   const flip = () => { names.hidden = new FormData(f).get('with') !== 'chosen'; };

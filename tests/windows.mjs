@@ -45,6 +45,23 @@ try {
     await p.getByRole('heading', { name: 'Shared with' }).waitFor(); await press(p, 'Back to list'); await p.getByRole('heading', { name: 'Two' }).waitFor();
     must(asked.length === 2 && asked[1].startsWith('Leave without saving?'), `asked: ${asked.join(' | ')}`);
   });
+  await job('a slow Save that was left behind does not win from a later one', async () => {
+    const l = await list(ann, 'Three', 'Jam'); let first = true;
+    await p.route('**/api/v1/lists/share', async r => { if (first) { first = false; await new Promise(done => setTimeout(done, 2500)); } await r.continue(); });
+    await p.goto(`/#/sharing/${l}`); await p.getByRole('radio', { name: /^Everyone/ }).check(); await press(p, 'Save'); await p.waitForTimeout(200);
+    await press(p, 'Back to list'); await p.getByRole('heading', { name: 'Three' }).waitFor();
+    await p.evaluate(h => { location.hash = h; }, `#/sharing/${l}`); await p.getByRole('radio', { name: /^Just me/ }).check(); await press(p, 'Save');
+    await p.getByRole('heading', { name: 'Three' }).waitFor(); await p.waitForTimeout(3000);
+    const now = (await call(s, 'lists/sharing', { id: l }, ann)).shared; must(now === 'me', `the list ended up shared with: ${now}`); await p.unroute('**/api/v1/lists/share');
+  });
+  await job('a Save that went well is not taken for a refusal when the news after it fails', async () => {
+    const l = await list(ann, 'Four', 'Rye'), before = asked.length; let down = false;
+    await p.route('**/api/v1/sync', r => down ? r.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"error":"busy","message":"Busy."}' }) : r.continue());
+    await p.route('**/api/v1/lists/share', async r => { const a = await r.fetch(); down = true; await r.fulfill({ response: a }); });
+    await p.goto(`/#/sharing/${l}`); await p.getByRole('radio', { name: /^Everyone/ }).check(); await press(p, 'Save');
+    await p.getByText('Saved.', { exact: true }).waitFor(); await p.getByRole('heading', { name: 'Four' }).waitFor(); must(asked.length === before, `asked: ${asked.at(-1)}`);
+    down = false; await p.unroute('**/api/v1/lists/share'); await p.unroute('**/api/v1/sync');
+  });
   await job('an invite that opens slowly does not cover the page the person went on to', async () => {
     const free = await hold(p, 'invite/check');
     await p.evaluate(h => { location.hash = h; }, `#invite=${inviteOf(admin(s.db, 'add-person', 'Dan'))}`); await p.getByText('Opening your invite…').waitFor();
