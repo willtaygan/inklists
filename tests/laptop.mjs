@@ -9,7 +9,7 @@ try {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: s.url })).newPage();
   page.setDefaultTimeout(9000); page.on('pageerror', e => errors.push(String(e)));
   await page.goto(`/#invite=${inviteOf(admin(s.db, 'add-person', 'Alex', '--admin'))}`);
-  await page.getByLabel(/New password/).fill('laptop-password'); await page.keyboard.press('Enter');
+  await page.getByLabel(/^New password/).fill('laptop-password'); await page.getByLabel('The same password again').fill('laptop-password'); await page.keyboard.press('Enter');
   await page.getByLabel('New list').fill('Hardware store'); await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Hardware store' }).waitFor();
   check('the iPhone tip does not show on a laptop', await page.getByText('Home Screen').count() === 0);

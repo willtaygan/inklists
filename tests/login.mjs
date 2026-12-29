@@ -26,6 +26,13 @@ try {
   for (const p of ['/../src/Db.php', '/static/app.js', '/index.php', '/.git/config', '/migrations/001_core.sql'])
     check(`${p} is not served`, (await fetch(s.url + p, { method: 'POST' })).status === 404);
 
+  for (const name of ['ALEX', 'alex', ' Alex ']) {
+    const r = await call(s, 'login', { name, password: 'correct horse', kind: 'app', device: 'x' });
+    check(`capitals and spaces around a name do not matter: "${name}"`, r.ok && (await call(s, 'logout', {}, r.token)).ok);
+  }
+  admin(s.db, 'add-person', 'Not Joined');
+  const replies = await Promise.all([['Alex', 'wrong'], ['Nobody', 'wrong'], ['Not Joined', 'wrong']].map(([name, password]) => call(s, 'login', { name, password, device: 'x' })));
+  check('a wrong login says the same for a wrong password, no such name, and no password yet', replies.every(r => r.status === 401 && r.message === replies[0].message) && /Check/.test(replies[0].message), replies.map(r => r.message));
   const app = await call(s, 'login', { name: ' aLEX ', password: 'correct horse', kind: 'app', device: 'E-ink' });
   check('an app gets a token instead of a cookie', /^[0-9a-f]{64}$/.test(app.token) && !app.headers.get('set-cookie'));
   const W = app.token;

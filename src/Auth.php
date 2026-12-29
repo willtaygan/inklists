@@ -110,7 +110,7 @@ final class Auth
             }
         });
         $person = Db::row($this->pdo, 'SELECT * FROM people WHERE name_key = ? AND active = 1', [$key]);
-        $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match.');
+        $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match. Check how you typed both.');
         if (($person['password_hash'] ?? null) === null || strlen($password) > 200) {
             password_hash('x', PASSWORD_ARGON2ID, self::COST); // same wait as a real check, so names cannot be probed
             throw $wrong;

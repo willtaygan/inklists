@@ -146,11 +146,31 @@ function go() {
 }
 addEventListener('hashchange', go);
 
+/** The eye: open when the password can be shown, crossed out while it shows. */
+function eyeIcon() {
+  const make = (tag, props) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) e.setAttribute(k, props[k]); return e; };
+  const svg = make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  svg.append(make('path', { d: 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z' }), make('circle', { cx: 12, cy: 12, r: 3 }), make('path', { class: 'slash', d: 'M4 20 20 4' }));
+  return svg;
+}
+/** A password box with an eye to see what was typed. Sending the form hides it again (see form). */
+function passwordBox(label, props) {
+  const id = `box-${props.name}`;
+  const input = h('input', { id, type: 'password', required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', ...props });
+  const eye = h('button', { type: 'button', class: 'eye', 'aria-describedby': `${id}-label`, onpointerdown: e => e.preventDefault() }, eyeIcon()); // keeps the keyboard up
+  const set = shown => { input.type = shown ? 'text' : 'password'; eye.setAttribute('aria-label', shown ? 'Hide password' : 'Show password'); };
+  eye.addEventListener('click', () => set(input.type === 'password'));
+  input.addEventListener('hide', () => set(false));
+  set(false);
+  return h('div', { class: 'field' }, h('label', { for: id, id: `${id}-label` }, label), h('div', { class: 'pass' }, input, eye));
+}
+
 function form(onsubmit, button, ...fields) {
   const error = h('p', { class: 'error', role: 'alert' }), submit = h('button', { class: 'main', type: 'submit' }, button);
   return h('form', { onsubmit: async e => {
     e.preventDefault();
     submit.disabled = true; error.textContent = '';
+    for (const i of e.target.querySelectorAll('.pass input')) i.dispatchEvent(new Event('hide'));
     try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { error.textContent = x.message; }
     submit.disabled = false;
   } }, ...fields, error, submit);
@@ -158,8 +178,8 @@ function form(onsubmit, button, ...fields) {
 function signIn() {
   show('', h('h1', {}, 'InkLists'), form(
     async ({ name, password }) => enter((await api('login', { name, password, device: deviceName() })).person), 'Sign in',
-    h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', required: true })),
-    h('label', {}, 'Password', h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true }))),
+    h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
+    passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
   h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
 }
 async function welcome(invite) {
@@ -169,10 +189,14 @@ async function welcome(invite) {
     return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
       e.status === 0 ? h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again') : back('#/', 'Go to sign in'));
   }
-  show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. You will use it with your name to sign in.'), form(
-    async ({ password }) => enter((await api('invite/accept', { invite, password, device: deviceName() })).person), 'Save and open my lists',
+  show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
+    async ({ password, again }) => {
+      if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
+      await enter((await api('invite/accept', { invite, password, device: deviceName() })).person);
+    }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
-    h('label', {}, 'New password, at least 8 characters', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 8, required: true }))));
+    passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
+    passwordBox('The same password again', { name: 'again', autocomplete: 'new-password' })));
 }
 
 function addRow(label, placeholder, add) {
