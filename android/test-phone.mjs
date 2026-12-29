@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { call, id } from '../tests/lib.mjs';
 
-const APP = 'org.inklists.app';
+const APP = 'io.github.willtaygan.inklists';
+const CODE = 'org.inklists.app'; // where the tests are in the code
 export async function phone({ server, tokens, invite, run, gradle, here, device }) {
   const sdk = process.env.ANDROID_HOME;
   if (!sdk) { console.log('Set ANDROID_HOME to the Android SDK folder.'); return 1; }
@@ -29,7 +30,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
   const ok = (what, good) => { console.log(`${good ? 'ok   ' : 'FAIL '} ${what}`); if (!good) failed.push(what); return good; };
   const instrument = async (what, tests) => {
     await adb('shell', 'am', 'force-stop', APP); // every step starts the app afresh
-    const r = await adb('shell', 'am', 'instrument', '-w', '-e', 'class', `${APP}.${what}`, '-e', 'server', `http://10.0.2.2:${server.port}`, '-e', 'invite', invite, `${APP}.test/androidx.test.runner.AndroidJUnitRunner`);
+    const r = await adb('shell', 'am', 'instrument', '-w', '-e', 'class', `${CODE}.${what}`, '-e', 'server', `http://10.0.2.2:${server.port}`, '-e', 'invite', invite, `${APP}.test/androidx.test.runner.AndroidJUnitRunner`);
     if (!ok(what, r.includes(`OK (${tests} test`))) { console.log(r.slice(0, 3000)); throw new Error('stopped at the first failed step'); }
   };
   const step = name => instrument(`JourneyTest#${name}`, 1);
@@ -44,7 +45,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
   await adb('shell', 'pm', 'clear', APP);
   await signal(true);
   try {
-    await instrument('StorageTest', 7);
+    await instrument('StorageTest', 8);
     await step('step1_signInAddTickUndoClear');
     ok('server: Milk was cleared, Bread is ticked, the undone add is gone', await has('Milk', { done: true, deleted: true }) && await has('Bread', { done: true, deleted: false }) && await has('Mistake', { deleted: true }) && await has('Eggs', { done: false, deleted: false }));
     const list = (await items())[0].list;

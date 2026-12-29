@@ -112,7 +112,10 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
         if (forgetBases) forgetBases()
         meta(meta)
     }
-    override suspend fun wipe(meta: Meta, keepWaiting: Boolean): Unit = tx {
+    /** Signing in or out must not get stuck on a damaged file: mend it and do it again. */
+    override suspend fun wipe(meta: Meta, keepWaiting: Boolean) =
+        try { wipeOnce(meta, keepWaiting) } catch (e: SQLiteDatabaseCorruptException) { damaged = true; read(); wipeOnce(meta, keepWaiting) }
+    private suspend fun wipeOnce(meta: Meta, keepWaiting: Boolean): Unit = tx {
         delete("lists", null, null); delete("items", null, null)
         if (keepWaiting) forgetBases() else delete("waiting", null, null)
         meta(meta)

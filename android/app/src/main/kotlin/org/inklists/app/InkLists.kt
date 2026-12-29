@@ -64,7 +64,7 @@ class InkLists : Application() {
     private fun open() {
         ready = null
         scope.launch {
-            ready = try { store.load(); tellLost(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
+            ready = try { store.load(); storage.mended = false; tellLost(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
             if (ready == true) for (x in wanted) syncNow()
         }
     }
@@ -106,7 +106,8 @@ class InkLists : Application() {
         } finally { refreshing = false }
         if (heard.refused.isNotEmpty()) {
             val n = heard.refused.size
-            val words = heard.refused.mapNotNull { (it.set["text"] ?: it.set["name"]) as? JsonPrimitive }.joinToString("") { " “${it.content}”" }
+            val texts = heard.refused.mapNotNull { ((it.set["text"] ?: it.set["name"]) as? JsonPrimitive)?.content }
+            val words = texts.take(3).joinToString("") { " “${if (it.length > 40) it.take(39) + "…" else it}”" } + if (texts.size > 3) " and ${texts.size - 3} more" else ""
             notice = (if (n == 1) "1 change was not kept: what it changed is gone from InkLists." else "$n changes were not kept: what they changed is gone from InkLists.") + words
         }
         if (heard.undoLeftOut) notice = "$notice $LEFT_ALONE".trim()

@@ -63,6 +63,16 @@ class StorageTest {
         s.add(listOf(edit(2))); assertEquals(1, s.read().waiting.size); s.close()
     }
 
+    @Test fun signsInAndOutOnADamagedFile() = runBlocking {
+        for (keep in listOf(true, false)) {
+            clean()
+            val s = SqliteStorage(context, name).apply { add(listOf(edit(1))); commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, emptyList(), meta, false); close() }
+            damage(from = 15 * 4096L)
+            s.wipe(meta.copy(token = "new"), keep)
+            assertEquals("new", s.read().meta.token); assertEquals(if (keep) 1 else 0, s.read().waiting.size); assertTrue(s.read().items.isEmpty()); s.close()
+        }
+    }
+
     @Test fun writesNothingToADamagedFileUntilMended() = runBlocking {
         val s = SqliteStorage(context, name).apply { commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, emptyList(), meta, false); close() }
         damage(from = 15 * 4096L)

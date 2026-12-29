@@ -245,7 +245,7 @@ fun Box(
         colors = TextFieldDefaultsMMD.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         trailingIcon = if (!secret) null else ({
             Box(Modifier.size(48.dp).clickable(role = Role.Button) { seen = !seen }.semantics { contentDescription = if (seen) "Hide password" else "Show password" }, Alignment.Center) {
-                Icon(painterResource(if (seen) org.inklists.app.R.drawable.eye_crossed else org.inklists.app.R.drawable.eye), null, Modifier.size(26.dp))
+                Icon(painterResource(if (seen) org.inklists.app.R.drawable.eye_crossed else org.inklists.app.R.drawable.eye), null, Modifier.size(26.dp), tint = Color.Unspecified) // it has white in it
             }
         }),
         singleLine = singleLine, maxLines = if (singleLine) 1 else 6,

@@ -138,7 +138,7 @@ class JourneyTest {
         press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee"); see("New password for 10.0.2.2")
         val box = "New password for ${server.substringAfter("://")}"; type(box, "short"); press("Next"); see("at least 8 characters."); type(box, "Dee-password")
         phone.onNode(hasText("Dee-password")).assertDoesNotExist(); eye("Show"); see("Dee-password"); shot("14-invite"); eye("Hide"); gone("Dee-password"); press("Next")
-        type("The same password again", "Dee-passwort"); press("Save"); see("The two passwords are not the same"); phone.onNodeWithText("The two passwords", substring = true).assertIsDisplayed(); shot("18-not-the-same")
+        type("The same password again", "Dee-passwort"); press("Save"); see("The passwords are not the same"); phone.onNodeWithText("The passwords", substring = true).assertIsDisplayed(); shot("18-not-the-same")
         press("Back"); see("New password for"); press("Next"); type("The same password again", "Dee-password"); eye("Show"); shot("19-again"); press("Save"); see("Groceries") // the invite was not used up
     }
     @Test fun step10_signOutWithoutTheServer() {

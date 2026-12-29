@@ -99,7 +99,7 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
         val invite = found?.first
         if (invite != null && lengthOf(password) < 8) { error = Say("Use a password of at least 8 characters."); return }
         if (invite != null && again == null) { error = Say(); again = ""; return }
-        if (invite != null && again != password) { error = Say("The two passwords are not the same. Go back to look at the first one."); return }
+        if (invite != null && again != password) { error = Say("The passwords are not the same."); return }
         busy = true; error = Say()
         scope.launch {
             if (invite != null) error = Say(app.acceptInvite(invite, password) ?: "")
@@ -118,7 +118,7 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
             Box("New password for ${f.first.server.substringAfter("://")}", password, { password = it }, focus = true, secret = true, onDone = ::go)
             Words("At least 8 characters. You will use it with your name to sign in. Your other devices will be signed out.")
         } else key("again") {
-            Box("The same password again", again ?: "", { again = it }, focus = true, secret = true, onDone = ::go)
+            Box("The same password again", again ?: "", { again = it }, focus = true, secret = true, onDone = { if (!again.isNullOrEmpty()) go() }) // not the Done of the box before, pressed twice
         }
     }
 }
