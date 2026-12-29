@@ -23,7 +23,12 @@ final class Sync
     public const KEEP_REMOVED_MS = 30 * 86_400_000;
     private const FIELDS = ['list' => ['name', 'archived'], 'item' => ['text', 'done', 'deleted']];
     private const MAX_TEXT = ['name' => 80, 'text' => 500];
-    private const VISIBLE = "(l.audience = 'everyone' OR EXISTS (SELECT 1 FROM list_people v WHERE v.list_id = l.id AND v.person_id = ?))";
+    /** The lists a person may see. src/Sharing.php changes who that is. */
+    public const VISIBLE = "(l.audience = 'everyone' OR EXISTS (SELECT 1 FROM list_people v WHERE v.list_id = l.id AND v.person_id = ?))";
+
+    /** In a word, for the top of the list: 'everyone', 'chosen', or 'me' when nobody else sees it. */
+    private const SHARED = "CASE WHEN l.audience = 'everyone' THEN 'everyone' WHEN (SELECT count(*) FROM list_people v
+        JOIN people p ON p.id = v.person_id WHERE v.list_id = l.id AND p.active = 1) > 1 THEN 'chosen' ELSE 'me' END";
 
     /** When a removal reached the server. The phone may have made it weeks before, and people get 30 days from here. */
     private const REMOVED_AT = 'max(i.deleted_at, coalesce((SELECT a.at FROM applied_ops a WHERE a.op_id = i.deleted_op), 0))';
@@ -119,7 +124,9 @@ final class Sync
             // Without create: removed for good long ago, so there is nothing to change.
             return $create ? $this->create($me, $type, $target, $op, $set, $edit) : 'gone';
         }
-        $this->requireVisible($me, $type === 'list' ? $row['id'] : $row['list_id']);
+        if (!$this->canSee($me, $type === 'list' ? $row['id'] : $row['list_id'])) {
+            return 'gone'; // the same answer as for something that is not there
+        }
         if ($create) {
             return 'exists';
         }
@@ -169,9 +176,9 @@ final class Sync
         return $value;
     }
 
-    private function nextRev(): int
+    public static function nextRev(PDO $pdo): int
     {
-        return Db::row($this->pdo, 'UPDATE counter SET rev = rev + 1 RETURNING rev')['rev'];
+        return Db::row($pdo, 'UPDATE counter SET rev = rev + 1 RETURNING rev')['rev'];
     }
 
     private function create(array $me, string $type, string $id, array $op, array $set, array $edit): string
@@ -183,26 +190,31 @@ final class Sync
         $owner = [];
         if ($type === 'item') {
             $listId = self::requireId($op['list'] ?? null);
-            if (!Db::row($this->pdo, 'SELECT 1 FROM lists WHERE id = ?', [$listId])) {
+            if (!$this->canSee($me, $listId)) {
                 return 'gone';
             }
-            $this->requireVisible($me, $listId);
             $owner = ['list_id' => $listId, 'changed_by' => $me['id']];
         }
-        $rev = $this->nextRev();
+        $rev = self::nextRev($this->pdo);
         $row = ['id' => $id, 'created_by' => $me['id'], 'created_at' => $edit['at'], 'rev' => $rev] + $owner;
+        if ($type === 'list') {
+            $row['audience'] = 'chosen'; // only its maker, until they share it
+        }
         foreach (self::FIELDS[$type] as $field) {
             $row += [$field => $set[$field] ?? 0, "{$field}_at" => $edit['at'], "{$field}_rev" => $rev,
                 "{$field}_op" => $edit['op'], "{$field}_dev" => $edit['dev']];
         }
         Db::run($this->pdo, "INSERT INTO {$type}s (" . implode(',', array_keys($row)) . ') VALUES ('
             . implode(',', array_fill(0, count($row), '?')) . ')', $row);
+        if ($type === 'list') {
+            Db::run($this->pdo, 'INSERT INTO list_people VALUES (?,?)', [$id, $me['id']]);
+        }
         return 'applied';
     }
 
     private function store(string $type, array $row, array $won, array $edit, bool $clearing): void
     {
-        $new = ['rev' => $this->nextRev()];
+        $new = ['rev' => self::nextRev($this->pdo)];
         foreach ($won as $field => $value) {
             $new += [$field => $value, "{$field}_at" => max($edit['at'], $row["{$field}_at"]), "{$field}_rev" => $new['rev'],
                 "{$field}_op" => $edit['op'], "{$field}_dev" => $edit['dev']];
@@ -217,11 +229,9 @@ final class Sync
         Db::run($this->pdo, "UPDATE {$type}s SET {$sets} WHERE id = ?", [...array_values($new), $row['id']]);
     }
 
-    private function requireVisible(array $me, string $listId): void
+    private function canSee(array $me, string $listId): bool
     {
-        if (!Db::row($this->pdo, 'SELECT 1 FROM lists l WHERE l.id = ? AND ' . self::VISIBLE, [$listId, $me['id']])) {
-            throw new HttpError(403, 'not_your_list', 'That list is not shared with you');
-        }
+        return Db::row($this->pdo, 'SELECT 1 FROM lists l WHERE l.id = ? AND ' . self::VISIBLE, [$listId, $me['id']]) !== null;
     }
 
     private function changes(array $me, int $cursor, string $epoch, array $results): array
@@ -231,13 +241,15 @@ final class Sync
         // never heard were removed are now gone for good.
         $reset = $cursor === 0 || $epoch !== $c['epoch'] || $cursor < $c['purged_rev'];
         $since = $reset ? 0 : $cursor;
-        $lists = Db::all($this->pdo, 'SELECT l.* FROM lists l WHERE l.rev > ? AND ' . self::VISIBLE . ' ORDER BY l.rev', [$since, $me['id']]);
+        $lists = Db::all($this->pdo, 'SELECT l.*, ' . self::SHARED . ' shared FROM lists l WHERE l.rev > ? AND ' . self::VISIBLE . ' ORDER BY l.rev', [$since, $me['id']]);
         $items = Db::all($this->pdo, 'SELECT i.*, ' . self::REMOVED_AT . ' removed_at FROM items i JOIN lists l ON l.id = i.list_id WHERE i.rev > ? AND '
             . self::VISIBLE . ' ORDER BY i.rev', [$since, $me['id']]);
+        // A phone drops the lists that are not in here: they are no longer shared with this person.
+        $ids = array_column(Db::all($this->pdo, 'SELECT l.id FROM lists l WHERE ' . self::VISIBLE, [$me['id']]), 'id');
         return [
-            'ok' => true, 'epoch' => $c['epoch'], 'cursor' => $c['rev'], 'reset' => $reset, 'results' => $results,
+            'ok' => true, 'epoch' => $c['epoch'], 'cursor' => $c['rev'], 'reset' => $reset, 'results' => $results, 'list_ids' => $ids,
             'lists' => array_map(static fn(array $l): array => [
-                'id' => $l['id'], 'name' => $l['name'], 'archived' => (bool)$l['archived'], 'created_at' => $l['created_at'], 'rev' => $l['rev'],
+                'id' => $l['id'], 'name' => $l['name'], 'archived' => (bool)$l['archived'], 'shared' => $l['shared'], 'created_at' => $l['created_at'], 'rev' => $l['rev'],
             ], $lists),
             'items' => array_map(static fn(array $i): array => [
                 'id' => $i['id'], 'list' => $i['list_id'], 'text' => $i['text'], 'done' => (bool)$i['done'],

@@ -86,6 +86,8 @@ undo() {
     php-fpm8.3 -t 2>/dev/null && systemctl reload php8.3-fpm
     fail "that did not work; $result"
 }
+# Its error names the file at fault, which may be another site's.
+fpm_ok() { local out; out=$(php-fpm8.3 -t 2>&1) || { echo "$out" >&2; return 1; }; }
 set -E
 trap undo ERR HUP INT TERM
 if (( upgrade )); then
@@ -108,7 +110,7 @@ else
     at $db migrate
 fi
 install -m 0644 "$rel/deploy/fpm-pool.conf" $pool
-php-fpm8.3 -t 2>/dev/null
+fpm_ok
 systemctl reload-or-restart php8.3-fpm
 for i in 1 2 3 4 5 6 7 8 9 10; do [[ ! -S /run/php/inklists.sock ]] || break; sleep 1; done
 python3 -I "$rel/deploy/fpm-check.py" "$rel/public"

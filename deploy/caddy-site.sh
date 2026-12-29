@@ -9,7 +9,11 @@ op=${1:-}
 [[ $op == add || $op == update || $op == remove || $op == check ]] || fail 'usage: caddy-site.sh add|update|remove|check'
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 live=/etc/caddy/Caddyfile
-host=$(sed -n 's/^host=//p' /etc/inklists.conf)
+host=$(sed -n 's/^host=//p' /etc/inklists.conf 2>/dev/null) || true
+if [[ $op == remove ]]; then    # the address to take out is the one in the file, whatever the answers say now
+    there=$(sed -n '/^# >>> inklists/,/^# <<< inklists/s/^\([^[:space:]#]\{1,\}\) {$/\1/p' $live | head -1)
+    host=${there:-$host}
+fi
 [[ -n $host ]] || fail 'no address in /etc/inklists.conf; run go-live.sh.'
 by_hand() {
     echo "caddy-site: $1" >&2

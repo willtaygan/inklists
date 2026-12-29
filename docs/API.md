@@ -31,12 +31,12 @@ The reply:
 
 ```json
 {"ok": true, "epoch": "…", "cursor": 57, "reset": false, "results": [{"id": "…", "status": "applied"}],
- "lists": [{"id", "name", "archived", "created_at", "rev"}],
+ "list_ids": ["…"], "lists": [{"id", "name", "archived", "shared", "created_at", "rev"}],
  "items": [{"id", "list", "text", "done", "done_at", "deleted", "deleted_at", "created_at", "changed_by", "rev"}],
  "me": {"id", "name", "is_admin"}, "app": 1}
 ```
 
-In one local transaction: if `reset`, forget all stored rows; store every row returned (whole rows, replace by `id`); drop the edits
+In one local transaction: if `reset`, forget all stored rows; forget every stored list that is not in `list_ids`, and its items; store every row returned (whole rows, replace by `id`); drop the edits
 just sent, **whatever their status**; keep a copy of those answered `gone` or `rejected` until the person has seen them (see `status`
 below); save `epoch` and `cursor`; and if the new `epoch` differs from the one you had stored, set `base` to `0` in **every edit still
 waiting**. The server was restored from a copy, so old revisions mean nothing, and a second batch sent with them could overwrite newer
@@ -58,14 +58,29 @@ nothing and send the same edits, with the same ids, again later.
   cleared it since; the phone sees that with the reply.
 
 `status` is `applied`; `newer_kept` (someone's later edit stands); `skipped` (a clear or undo that no longer fits); `exists`; `gone`
-(the item was removed over 30 days ago, or it or its list was made after the copy the server was restored from); or `rejected` with an
-`error`. `results` has one entry for each edit, in the order sent. None needs a retry. For most, the rows returned show the outcome.
+(the item was removed over 30 days ago, it or its list was made after the copy the server was restored from, or the list is not shared
+with this person, or no longer); or `rejected` with an `error`. `results` has one entry for each edit, in the order sent. None needs a retry. For most, the rows returned show the outcome.
 
 **`gone` and `rejected` must be shown to the person.** No row comes back for them, and this phone may hold the only copy, such as an item
 added offline to a list the restored copy does not have. Save them in the same transaction that drops the edits, show the text and the
 list's name on every screen while signed in, until the person has read it, and also after the app was closed. A removal of something `gone` needs no
 message. Keep the names with the edit when it is made: after a restore the rows they came from are no longer on the phone
 (`Store.lost()` in `public/static/core.js`).
+
+### Who sees a list
+
+`list_ids` in every reply holds all the lists this person may see now, changed or not. A list that is missing is no longer shared with them:
+take it and its items off the phone, and leave its screen if it is open. Waiting edits to it stay, and are answered `gone`.
+
+`shared` is `me` (nobody else sees it), `everyone`, or `chosen`. A new list is `me`. These two calls need a connection; they are not edits:
+
+- `lists/sharing {"id"}` returns `{"shared", "maker": "Ann", "can_change", "people": [{"id", "name", "sees"}]}`. `people` is everyone when
+  `can_change` is true, and otherwise only those who see the list.
+- `lists/share {"id", "with"}`, where `with` is `"me"`, `"everyone"` or a list of people's ids. Only its maker may, or an admin who sees it
+  if the maker was removed; others get `403 not_your_list`. Send waiting edits first, or a list just made is not known yet. Then sync.
+
+A list that is not shared with this person gets the same answers as one that does not exist: `404 no_list` here, `gone` for an edit.
+When someone is added, all the items come again with a new `rev`: mark an item as changed by someone else only if it looks different.
 
 `deleted_at` in a reply is when the removal reached the server; an item can be restored for 30 days from then. Text is trimmed, and
 control characters and runs of spaces become one space; text with nothing left is `rejected`, so tidy it before saving. Text must be whole
@@ -80,7 +95,7 @@ that much, and can lose to an older edit or win over a newer one. A client that 
 that to correct `made_at` before sending; a browser cannot. **Limit:** a slow connection can add its own delay to an edit's age, so two
 people changing the same field within a few seconds of each other may come out either way. Every phone still ends up showing the same thing.
 
-`merge-cases.json` holds these rules as test cases. A new client should pass them all (`tests/sync.mjs` shows how to run them).
+`merge-cases.json` holds these rules as test cases. New lists are private, so share the test list with everyone first. A new client should pass them all (`tests/sync.mjs` shows how to run them).
 
 ## For an e-ink screen
 

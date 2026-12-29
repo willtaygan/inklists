@@ -6,19 +6,23 @@ Nothing is pushed, posted or installed on a real server here. `/break-pr` comes 
 
 ## 1. Where it stands
 
-`git status --short --branch` and `git log --oneline main..HEAD`. Start the branch from `main`: `git switch -c <topic>`. Changes in the
+`git status --short --branch` and `git log --oneline main..HEAD`. Start the branch from `main`: `git switch -c <topic> main`. Changes in the
 folder that are not part of this plan: stop and ask. If the branch already has commits, go on from the first step not done.
 
 ## 2. The test that fails first
 
 Write the tests the plan names and run them **before** the fix. Each must fail, for the reason the plan gives. Paste the failing lines
-into the plan. A test that passes already means the finding or the test is wrong: go back to `/make-plan`.
+into the plan. A new rehearsal test
+has to be committed (locally) before it can run: the rehearsal packs the last commit and refuses unsaved changes. A test that passes already means the finding or the test is wrong: go back to `/make-plan`.
 
 | Changed | Test in | Run alone |
 |---|---|---|
 | Merging, syncing | `docs/merge-cases.json`, `tests/sync.mjs` | `node tests/sync.mjs` |
 | Sign-in, people, copies, restore | `tests/login.mjs` | `node tests/login.mjs` |
-| Screens | `tests/screens.mjs` (Safari's engine), `tests/laptop.mjs` (Edge) | `node tests/screens.mjs` |
+| Screens, in Safari's engine at iPhone size | `tests/screens.mjs` | `node tests/screens.mjs` |
+| Screens, in Edge at laptop size | `tests/laptop.mjs` | `node tests/laptop.mjs` |
+| Completed items | `tests/completed.mjs` | `node tests/completed.mjs` |
+| Who sees a list | `tests/sharing.mjs` | `node tests/sharing.mjs` |
 | Installing, upgrading, the website address | `tests/rehearsal.sh`, `tests/rehearsal-2.sh` | `bash tests/rehearse.sh` |
 | Collecting the copy | `tests/copy.mjs` | `node tests/copy.mjs` |
 

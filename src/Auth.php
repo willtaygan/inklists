@@ -37,6 +37,17 @@ final class Auth
         if (Db::row($this->pdo, 'SELECT 1 FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
             throw new HttpError(409, 'name_taken', 'Someone already has that name.');
         }
+        // Someone who was removed and is invited again gets the lists that only they could see back.
+        foreach (Db::all($this->pdo, 'SELECT id, name FROM people WHERE active = 0 ORDER BY created_at DESC') as $was) {
+            if (self::nameKey($was['name']) === self::nameKey($name)) {
+                Db::write($this->pdo, function () use ($was, $name, $admin): void {
+                    Db::run($this->pdo, 'UPDATE people SET active = 1, name = ?, name_key = ?, is_admin = ? WHERE id = ? AND active = 0',
+                        [$name, self::nameKey($name), (int)$admin, $was['id']]);
+                    Sharing::peopleChanged($this->pdo, $was['id']);
+                });
+                return ['id' => $was['id'], 'name' => $name, 'invite' => $this->invite($was['id'])];
+            }
+        }
         $id = Db::id('p');
         Db::run($this->pdo, 'INSERT INTO people(id, name, name_key, is_admin, created_at) VALUES (?,?,?,?,?)',
             [$id, $name, self::nameKey($name), (int)$admin, Db::nowMs()]);
@@ -69,7 +80,7 @@ final class Auth
             'SELECT i.token_hash, p.id, p.name, p.is_admin FROM invites i JOIN people p ON p.id = i.person_id
              WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ? AND p.active = 1',
             [hash('sha256', $token), Db::nowMs()])
-            ?? throw new HttpError(410, 'invite_expired', 'This invite was already used or has expired. Ask for a new one.');
+            ?? throw new HttpError(410, 'invite_expired', 'This invite was already used or has expired. If you already chose a password, sign in with it. Otherwise, ask for a new invite.');
     }
 
     /** Sets the password, signs out that person's other devices and signs this one in. */
@@ -183,6 +194,9 @@ final class Auth
             }
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [Db::nowMs(), $personId]);
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ?', [$personId]);
+            Sharing::peopleChanged($this->pdo, $personId);
+            // Only their own lists come back if they are invited again. Others would have to choose them anew.
+            Db::run($this->pdo, 'DELETE FROM list_people WHERE person_id = ? AND list_id NOT IN (SELECT id FROM lists WHERE created_by = ?)', [$personId, $personId]);
         });
     }
 
