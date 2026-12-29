@@ -31,16 +31,16 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     }
   };
   // The phone reaches the server through here. When `slow`: sharing with everyone takes 9 seconds to get there, and after sharing with
-  // chosen people the server is busy for the next sync.
-  let slow = false, busy = false;
+  // chosen people the server is busy for the next sync, or, the second time, has signed the phone out.
+  let slow = false, next = null, chosen = 0;
   const road = createServer(async (q, a) => {
     let body = ''; for await (const part of q) body += part;
     if (slow && q.url.endsWith('/lists/share') && body.includes('"everyone"')) await wait(9000);
-    if (busy && q.url.endsWith('/sync')) { busy = false; a.writeHead(503, { 'Content-Type': 'application/json' }); return a.end('{"ok":false,"error":"busy","message":"InkLists is busy."}'); }
+    if (next && q.url.endsWith('/sync')) { const [status, error] = next; next = null; a.writeHead(status, { 'Content-Type': 'application/json' }); return a.end(JSON.stringify({ ok: false, error, message: error })); }
     try {
       const { host, connection, 'content-length': _, 'accept-encoding': __, ...headers } = q.headers;
       const r = await fetch(server.url + q.url, { method: q.method, headers, ...(body ? { body } : {}) }), text = await r.text();
-      if (slow && q.url.endsWith('/lists/share') && body.includes('[')) busy = true;
+      if (slow && q.url.endsWith('/lists/share') && body.includes('[')) next = ++chosen === 1 ? [503, 'busy'] : [401, 'signed_out'];
       a.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') ?? 'text/plain' }); a.end(text);
     } catch { a.destroy(); }
   });

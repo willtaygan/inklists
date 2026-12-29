@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import org.inklists.core.*
 
 private const val RETRY_MS = 30_000L
@@ -114,7 +115,7 @@ class InkLists : Application() {
             problem = ""
             mended()
         } catch (e: Refused) {
-            if (e.signedOut) forgetSession("You were signed out of InkLists.") else problem = if (e.status == 0) OFFLINE else "InkLists is not answering"
+            if (e.signedOut) forgetSession(SIGNED_OUT) else problem = if (e.status == 0) OFFLINE else "InkLists is not answering"
         } catch (_: KeyLost) {
             forgetSession("This phone can no longer open its sign-in. Please sign in again.")
             try { store.forgetToken() } catch (e: Exception) { if (e is CancellationException) throw e; problem = FULL }
@@ -147,7 +148,9 @@ class InkLists : Application() {
     }
     fun undoLast() = saving {
         val last = undo ?: return@saving // a double tap undoes one thing: the second finds nothing
-        if (!store.undo(last.second)) notice = LEFT_ALONE
+        // Taking back an add removes something: say what, in case a tap since then did not count and this was not what was meant.
+        val added = last.second.firstOrNull { it.set["deleted"] == JsonPrimitive(true) }?.let { store.view.value.items[it.target]?.text }
+        if (!store.undo(last.second)) notice = LEFT_ALONE else if (added != null) notice = "Removed “${added.take(40)}”."
         undo = null
     }
     /** The person has read what the server could not keep. */
@@ -173,10 +176,10 @@ class InkLists : Application() {
      * Goes on if the person leaves the page meanwhile: the server may do it all the same, and then this phone has to hear of it.
      * Returns whether this phone has heard since who sees the list; if not, its copy may still say the old thing.
      */
-    suspend fun share(list: String, with: JsonElement): Boolean = scope.async { asks.withLock { asking { server, token -> api.share(server, token, list, with) }; syncNow(); problem.isEmpty() } }.await()
+    suspend fun share(list: String, with: JsonElement): Boolean = scope.async { asks.withLock { asking { server, token -> api.share(server, token, list, with) }; syncNow(); if (!store.view.value.meta.signedIn) throw Refused(401, "signed_out", SIGNED_OUT); problem.isEmpty() } }.await()
     private suspend fun <T> asking(call: suspend (String, String) -> T): T {
         val meta = store.view.value.meta
-        if (!meta.signedIn) throw Refused(401, "signed_out", "You were signed out of InkLists.")
+        if (!meta.signedIn) throw Refused(401, "signed_out", SIGNED_OUT)
         try { return call(meta.server, token(meta)) } catch (e: Refused) {
             // Signed out: this hears the same if it is still so, and takes care of it. No answer: it may have been saved all the
             // same, so look; without a signal, the list then says that it shows what this phone last saw.
@@ -225,6 +228,7 @@ class InkLists : Application() {
 
     private companion object {
         const val OFFLINE = "Offline"
+        const val SIGNED_OUT = "You were signed out of InkLists."
         const val NO_SIGNAL = "There is no connection. Try again when you have a signal."
         const val LEFT_ALONE = "Someone else has changed that since, so it was left alone."
         const val AGAIN = "That was not saved. Please try again."
