@@ -52,9 +52,9 @@ li { display: flex; align-items: center; border-bottom: 1px solid var(--rule); }
 .tick::before { content: ""; width: 24px; height: 24px; border: 2px solid var(--pen); border-radius: 50%; }
 .tick[aria-checked=true]::before { border-color: var(--done); background: var(--done); box-shadow: inset 0 0 0 4px var(--paper); }
 .words { flex: 1; text-align: left; min-height: 52px; padding: .75rem 0; overflow-wrap: anywhere; min-width: 0; }
-.words span { background: linear-gradient(var(--done), var(--done)) 0 55% / 0 2px no-repeat; transition: background-size .3s ease-out; }
+.words span { text-decoration-color: transparent; text-decoration-thickness: 2px; transition: text-decoration-color .3s ease-out; }
 .done .words { color: var(--soft); }
-.done .words span { background-size: 100% 2px; }
+.done .words span { text-decoration-line: line-through; text-decoration-color: var(--done); }
 .news { animation: news 3s ease-out; }
 @keyframes news { 0%, 50% { background-color: var(--mark); } }
 .add { display: flex; gap: .75rem; align-items: center; padding: .5rem 0; }
