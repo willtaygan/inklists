@@ -243,16 +243,20 @@ document.addEventListener('click', e => {
 }, true);
 
 /** News, a lost signal or one's own last tap can move the page. A tap in that instant was meant for what was there before, so
- *  for a moment nothing that moved or just came can be tapped. */
-const movedAt = new WeakMap();
-const places = () => new Map([...document.querySelectorAll('#lost button, #screen button')].map(e => [e, e.offsetParent && e.getBoundingClientRect().top]));
+ *  for a moment a tap does nothing where something else was. */
+let before = []; // what could be tapped, and where, until just now
+const places = () => [...document.querySelectorAll('#lost button, #screen button, #screen input')].map(e => [e, e.getBoundingClientRect()]);
 function steady(draw) {
-  const before = places();
+  const was = places();
   draw();
-  for (const [e, top] of places()) if (top !== null && !(Math.abs(top - (before.get(e) ?? NaN)) < 5)) movedAt.set(e, performance.now());
+  const is = new Map(places()), now = performance.now();
+  before = before.filter(b => now - b.at < 300);
+  if (was.some(([e, r]) => !(Math.abs(r.top - is.get(e)?.top) < 1))) before.push({ at: now, was });
 }
 document.addEventListener('click', e => {
-  if (e.detail && performance.now() - movedAt.get(e.target.closest('button')) < 300) { e.stopPropagation(); e.preventDefault(); }
+  const b = e.detail && e.target.closest('button'), x = e.clientX, y = e.clientY, now = performance.now();
+  const other = ([a, r]) => a !== b && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  if (b && !dialog.contains(b) && !toast.contains(b) && before.some(({ at, was }) => now - at < 300 && was.some(other))) { e.stopPropagation(); e.preventDefault(); }
 }, true);
 
 /** Back first closes an open box, and asks before it drops a choice that was not saved. For that, those add a step
