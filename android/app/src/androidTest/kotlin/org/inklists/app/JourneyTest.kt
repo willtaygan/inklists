@@ -32,9 +32,9 @@ class JourneyTest {
         }
     }
     private fun type(box: String, text: String) { phone.onNode(hasContentDescription(box) and hasSetTextAction()).performTextReplacement(text) }
-    private fun box(item: String) = phone.onNode(isToggleable() and hasContentDescription(item))
+    private fun box(item: String) = phone.onNode(isToggleable() and hasText(item))
     private fun tick(item: String) = box(item).performClick()
-    private fun ticked(item: String, on: Boolean) = phone.waitUntil(20_000) { phone.onAllNodes(isToggleable() and hasContentDescription(item) and (if (on) isOn() else isOff())).fetchSemanticsNodes().size == 1 }
+    private fun ticked(item: String, on: Boolean) = phone.waitUntil(20_000) { phone.onAllNodes(isToggleable() and hasText(item) and (if (on) isOn() else isOff())).fetchSemanticsNodes().size == 1 }
     private fun back() = phone.onNodeWithContentDescription("Back").performClick()
     private fun sent() = phone.waitUntil(20_000) { (phone.activity.application as InkLists).store.view.value.waiting == 0 }
     private fun waiting() = (phone.activity.application as InkLists).store.view.value.waiting
@@ -44,15 +44,16 @@ class JourneyTest {
         f.outputStream().use { InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     private fun signIn(password: String) { type("Server address", server); type("Your name", "A"); type("Password", password); press("Sign in") }
-    private fun addItems(vararg items: String) { press("Add item"); for (i in items) { type("Item", i); press("Add"); see("Added: $i") }; press("Done"); see("Options") }
+    private fun addItems(vararg items: String) { press("Add"); for (i in items) { type("Item", i); press("Add"); see("Added: $i") }; press("Done"); see("Options") }
 
     @Test fun step1_signInAddTickUndoClear() {
         see("Server address"); shot("01-sign-in")
+        phone.onNodeWithText("New here", substring = true).assertIsDisplayed(); phone.onNodeWithContentDescription("Scroll down").assertDoesNotExist() // it all fits
         type("Server address", "http://lists.example.com"); type("Your name", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
         signIn("wrong"); see("do not match")
         signIn("A-password"); see("No lists yet")
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
-        press("Add item"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); see("Options")
+        press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); see("Options")
         see("Bread")
         tick("Milk"); ticked("Milk", true); press("Undo"); ticked("Milk", false); phone.onNodeWithText("Undo").assertDoesNotExist()
         tick("Milk"); ticked("Milk", true); press("Clear ticked"); gone("Milk")
@@ -65,7 +66,10 @@ class JourneyTest {
 
     @Test fun step2_newLabels() {
         press("Groceries"); see("Oat bran"); see("New"); shot("02-list")
-        press("Oat bran"); see("Edit item"); shot("04-edit"); back(); see("New")
+        // The words tick, the pencil edits.
+        phone.onNodeWithText("Oat bran", useUnmergedTree = true).performClick(); ticked("Oat bran", true); phone.onNodeWithText("Edit item").assertDoesNotExist()
+        press("Undo"); ticked("Oat bran", false)
+        phone.onNodeWithContentDescription("Edit Oat bran").performClick(); see("Edit item"); shot("04-edit"); back(); see("New"); ticked("Oat bran", false)
         back(); see("New list"); press("Groceries"); see("Oat bran"); phone.onNodeWithText("New").assertDoesNotExist()
         press("Options"); shot("05-options"); press("Removed items"); see("Milk"); shot("06-removed"); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Nothing was removed", or = "Mistake")
         back(); back(); see("Milk"); sent()
@@ -92,12 +96,23 @@ class JourneyTest {
         signIn("A-password"); press("Groceries"); see("Candles"); sent()
     }
     @Test fun step8_longListAndSettings() {
-        press("Camping"); see("Item 1"); shot("10-long-list")
+        press("Camping"); see("Item 1"); shot("10-long-list"); sameHeights()
+        // A long item is whole in Edit, and its box stays above the keyboard, so what is typed is in sight.
+        phone.onNodeWithContentDescription("Edit A long one", substring = true).performClick(); see("mallet from the shed")
+        val edit = phone.onNode(hasContentDescription("Item") and hasSetTextAction()); edit.performTextInput(" today"); shot("15-edit-long")
+        edit.fetchSemanticsNode().let { assertEquals(it.size.height.toFloat(), it.boundsInRoot.height, 1f) }
+        press("Save"); see("Options")
         box("Item 1").assertIsDisplayed(); phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 200f) }
-        phone.waitUntil(5_000) { phone.onAllNodes(isToggleable() and hasContentDescription("Item 1")).fetchSemanticsNodes().isEmpty() }; see("Item 6"); shot("11-scrolled")
+        phone.waitUntil(5_000) { phone.onAllNodes(isToggleable() and hasText("Item 1")).fetchSemanticsNodes().isEmpty() }; see("Item 6"); shot("11-scrolled")
         back(); press("Settings"); shot("12-settings"); press("Sign out of this phone"); shot("13-sign-out"); press("Sign out"); see("Server address")
         phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting())
     }
+    /** Rows are all as high as each other, long words or not, so the lines stay put when the list scrolls. */
+    private fun sameHeights() {
+        val rows = phone.onAllNodes(isToggleable()).fetchSemanticsNodes().map { it.layoutInfo.height }
+        assertTrue(rows.size >= 4); assertEquals(1, rows.toSet().size)
+    }
+
     @Test fun step9_invite() {
         press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee")
         type("New password", "short"); press("Save"); see("at least 8 characters."); type("New password", "Dee-password"); shot("14-invite"); press("Save"); see("Groceries")

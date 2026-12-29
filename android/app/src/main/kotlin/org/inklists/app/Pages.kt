@@ -5,10 +5,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +81,7 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
         Box("Server address", address, { address = it }, type = KeyboardType.Uri)
         Box("Your name", name, { name = it }, capitals = KeyboardCapitalization.Words)
         Box("Password", password, { password = it }, secret = true, onDone = ::go)
-        Words("New here, or forgot your password? Ask the person who runs your InkLists for an invite link.")
+        Words("New here, or forgot your password? Ask for an invite link.", small = true)
     }
 }
 
@@ -171,7 +173,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
         OtherButton(if (app.refreshing) "Wait…" else "Refresh", app::refresh)
         // Keeps its place when there is nothing to undo, so the other two never move.
         if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
-        MainButton("Add item") { nav.open("add/$id") }
+        MainButton("Add") { nav.open("add/$id") }
     }) {
         if (list.archived) Notice("This list is archived.")
         if (open.isEmpty() && ticked.isEmpty()) Words("Nothing on this list yet.")
@@ -179,8 +181,8 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
             // No keys: with them, ticking the top row would scroll the list down after it.
             items(open) { ItemLine(app, nav, it) }
             if (ticked.isNotEmpty()) item {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    TextMMD("Ticked", Modifier.padding(horizontal = SIDE, vertical = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    TextMMD("Ticked", Modifier.padding(start = SIDE), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Press("Clear ticked") { app.edit(id, ticked.map { item(it.id, "deleted", true, onlyIfDone = true) }) }
                 }
             }
@@ -190,13 +192,18 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
     }
 }
 
+/** Press anywhere on the row to tick it, the pencil to edit it. */
 @Composable
-private fun ItemLine(app: InkLists, nav: Nav, i: ItemRow) = Row(Modifier.fillMaxWidth().dashedBelow().height(IntrinsicSize.Min).heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.fillMaxHeight().widthIn(min = 54.dp).toggleable(i.done, role = Role.Checkbox) { app.edit(i.list, listOf(item(i.id, "done", it))) }
-        .semantics { contentDescription = i.text }.padding(start = SIDE - 2.dp), Alignment.CenterStart) { TriStateCheckboxMMD(ToggleableState(i.done), onClick = null) }
-    TextMMD(i.text, Modifier.weight(1f).clickable(onClickLabel = "Edit") { nav.open("item/${i.id}") }.padding(end = SIDE, top = 14.dp, bottom = 14.dp), fontSize = 18.sp,
-        textDecoration = if (i.done) TextDecoration.LineThrough else null, maxLines = 4, overflow = TextOverflow.Ellipsis)
-    if (i.id in app.news) NewLabel()
+private fun ItemLine(app: InkLists, nav: Nav, i: ItemRow) = Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).fillMaxHeight().toggleable(i.done, role = Role.Checkbox) { app.edit(i.list, listOf(item(i.id, "done", it))) }.padding(start = SIDE - 2.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        TriStateCheckboxMMD(ToggleableState(i.done), onClick = null)
+        TextMMD(i.text, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, textDecoration = if (i.done) TextDecoration.LineThrough else null, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (i.id in app.news) NewLabel()
+    }
+    Box(Modifier.width(52.dp).fillMaxHeight().clickable(role = Role.Button) { nav.open("item/${i.id}") }.semantics { contentDescription = "Edit ${i.text}" }, Alignment.Center) {
+        Icon(painterResource(R.drawable.pencil), null, Modifier.size(24.dp))
+    }
 }
 
 @Composable
@@ -221,7 +228,7 @@ fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
     Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::back, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
         Notice(app.notice); Notice(error)
         Box("Item", text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = { add(leave = false) })
-        if (added.isNotEmpty()) TextMMD("Added: $added", Modifier.padding(horizontal = SIDE, vertical = 4.dp), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (added.isNotEmpty()) TextMMD("Added: $added", Modifier.padding(horizontal = SIDE), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -253,8 +260,8 @@ fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
         Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.")
         LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
             items(rows) { i ->
-                Row(Modifier.fillMaxWidth().dashedBelow().heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextMMD(i.text, Modifier.weight(1f).padding(start = SIDE, top = 12.dp, bottom = 12.dp), fontSize = 18.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), verticalAlignment = Alignment.CenterVertically) {
+                    TextMMD(i.text, Modifier.weight(1f).padding(start = SIDE), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Press("Restore", "Restore ${i.text}") { app.edit(null, listOf(item(i.id, "deleted", false))) }
                 }
             }
@@ -277,7 +284,7 @@ fun SettingsPage(app: InkLists, view: View, nav: Nav) = Page("Settings", onBack 
 }
 
 @Composable
-private fun HorizontalLine() = Spacer(Modifier.fillMaxWidth().height(4.dp).dashedBelow())
+private fun HorizontalLine() = Spacer(Modifier.fillMaxWidth().height(4.dp).lineBelow())
 
 @Composable
 fun SignOutPage(app: InkLists, view: View, nav: Nav) {
@@ -297,7 +304,7 @@ fun SignOutPage(app: InkLists, view: View, nav: Nav) {
         }
     }
     val n = losing
-    Page("Sign out", onBack = { if (!busy) nav.back() }, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (n != null) "Lose them" else "Sign out", ::go) }) {
+    Page("Sign out", onBack = { if (!busy) nav.back() }, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (n != null) "Sign out now" else "Sign out", ::go) }) {
         Notice(error)
         Words("The lists are taken off this phone. They stay on the server and on everyone's other devices.")
         if (n != null) Words("${changes(n)} made on this phone could not be sent. Signing out now loses ${if (n == 1) "it" else "them"}.", bold = true)

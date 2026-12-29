@@ -11,8 +11,8 @@ android {
         applicationId = "org.inklists.app"
         minSdk = 31 // the Kompakt runs Android 12
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

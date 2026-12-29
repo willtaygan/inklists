@@ -1,6 +1,6 @@
 package org.inklists.app
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,39 +10,61 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mudita.mmd.R
 import com.mudita.mmd.components.buttons.ButtonMMD
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldDefaultsMMD
 import com.mudita.mmd.components.text_field.TextFieldMMD
+import com.mudita.mmd.components.top_app_bar.TopAppBarMMD
+import kotlinx.coroutines.launch
 
 private val LINE = 2.dp
+/** The line under the top bar and over the buttons, as Mudita draws it. Rows all share one thinner line. */
+private val EDGE = 3.dp
 val SIDE = 16.dp
 
+/** Every row of a list is this high, so the lines land in the same places when it scrolls: two lines of words, at any text size. */
+@Composable
+fun rowHeight(): Dp = with(LocalDensity.current) { maxOf(56.dp, (ROW_LINE_HEIGHT * 2).toDp() + 12.dp) }
+val ROW_LINE_HEIGHT = 22.sp
+
 /** Title on top, main buttons at the bottom under the thumb (and above the keyboard), the rest between two thick lines. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Page(
     title: String,
@@ -52,56 +74,104 @@ fun Page(
     buttons: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) = Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding()) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) TextMMD("←", Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
-            .semantics { contentDescription = "Back" }.padding(start = SIDE, end = 12.dp, top = 10.dp, bottom = 10.dp), fontSize = 24.sp)
-        TextMMD(title, Modifier.weight(1f).padding(start = if (onBack == null) SIDE else 0.dp).semantics { heading() },
-            fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (action != null) TextMMD(action.first, Modifier.clickable(role = Role.Button, onClick = action.second).padding(horizontal = SIDE, vertical = 14.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-    }
-    HorizontalDividerMMD(thickness = LINE)
-    Column(Modifier.weight(1f).fillMaxWidth().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier), content = content)
+    TopAppBarMMD(
+        title = { TextMMD(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+            if (onBack != null) TextMMD("←", Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
+                .clearAndSetSemantics { contentDescription = "Back"; role = Role.Button; onClick { onBack(); true } }.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 24.sp)
+        },
+        actions = {
+            if (action != null) TextMMD(action.first, Modifier.clickable(role = Role.Button, onClick = action.second).padding(horizontal = 12.dp, vertical = 14.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        },
+        windowInsets = WindowInsets(0),
+        showDivider = false, // the kit draws it 1 dp thin, not the 3 dp of its own guidelines
+    )
+    HorizontalDividerMMD(thickness = EDGE)
+    if (scroll) Scrolling(Modifier.weight(1f).fillMaxWidth(), content) else Column(Modifier.weight(1f).fillMaxWidth(), content = content)
     if (buttons != null) {
-        HorizontalDividerMMD(thickness = LINE)
-        Row(Modifier.fillMaxWidth().padding(horizontal = SIDE, vertical = 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically, buttons)
+        HorizontalDividerMMD(thickness = EDGE)
+        Row(Modifier.fillMaxWidth().padding(horizontal = SIDE, vertical = 5.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically, buttons)
+    }
+}
+
+/** How high the part of the page between the lines is now; a box to type in stays within it, and so keeps its cursor in sight. */
+private val LocalRoom = compositionLocalOf { Dp.Infinity }
+
+/**
+ * Whatever does not fit scrolls, and then always shows it can, with the arrows and bar of the kit's lists. Those belong to
+ * the kit's lists alone and need more height than is left above a keyboard, so here the bar gives way and the arrows stay.
+ */
+@Composable
+private fun Scrolling(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) = Row(modifier) {
+    val state = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var height by remember { mutableIntStateOf(0) }
+    Column(Modifier.weight(1f).fillMaxHeight().onSizeChanged { height = it.height }.verticalScroll(state)) {
+        CompositionLocalProvider(LocalRoom provides if (height == 0) Dp.Infinity else with(LocalDensity.current) { height.toDp() }) { content() }
+    }
+    if (state.maxValue in 1 until Int.MAX_VALUE) Column(Modifier.width(44.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+        val room = with(LocalDensity.current) { height.toDp() } >= 150.dp
+        @Composable
+        fun arrow(up: Boolean) {
+            val more = if (up) state.value > 0 else state.value < state.maxValue
+            val icon = if (up) { if (more) R.drawable.chevron_filled_up else R.drawable.chevron_dotted_up } else if (more) R.drawable.chevron_filled_down else R.drawable.chevron_dotted_down
+            Box(Modifier.fillMaxWidth().then(if (room) Modifier.height(48.dp) else Modifier.weight(1f))
+                .clickable(role = Role.Button) { scope.launch { state.scrollTo((state.value + (if (up) -1 else 1) * height * 3 / 4).coerceIn(0, state.maxValue)) } }
+                .semantics { contentDescription = if (up) "Scroll up" else "Scroll down" }, Alignment.Center) {
+                Icon(painterResource(icon), null, Modifier.size(20.dp))
+            }
+        }
+        arrow(up = true)
+        if (room) Canvas(Modifier.width(8.dp).weight(1f)) {
+            val round = CornerRadius(size.width / 2)
+            drawRoundRect(Color.Black, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), round, Stroke(1.dp.toPx()))
+            val part = size.height * height / (height + state.maxValue)
+            drawRoundRect(Color.Black, Offset(0f, (size.height - part) * state.value / state.maxValue), Size(size.width, part), round)
+        }
+        arrow(up = false)
     }
 }
 
 @Composable
-fun RowScope.MainButton(label: String, onClick: () -> Unit) = ButtonMMD(onClick, Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(22.dp), contentPadding = PaddingValues(6.dp)) { ButtonWords(label) }
+fun RowScope.MainButton(label: String, onClick: () -> Unit) = ButtonMMD(onClick, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(6.dp)) { ButtonWords(label) }
 
 @Composable
-fun RowScope.OtherButton(label: String, onClick: () -> Unit) = OutlinedButtonMMD(onClick, Modifier.weight(1f).heightIn(min = 44.dp), shape = RoundedCornerShape(22.dp),
-    border = BorderStroke(LINE, Color.Black), contentPadding = PaddingValues(6.dp)) { ButtonWords(label) }
+fun RowScope.OtherButton(label: String, onClick: () -> Unit) = OutlinedButtonMMD(onClick, Modifier.weight(1f).heightIn(min = 48.dp), contentPadding = PaddingValues(6.dp)) { ButtonWords(label) }
+
+/** Grows with the phone's text size only as far as three buttons side by side can. */
+@Composable
+private fun ButtonWords(label: String) {
+    val scale = LocalDensity.current.fontScale
+    TextMMD(label, fontSize = 18.sp * (minOf(scale, 1.2f) / scale), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
 
 @Composable
-private fun ButtonWords(label: String) = TextMMD(label, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
-@Composable
-fun Words(text: String, bold: Boolean = false) = TextMMD(text, Modifier.padding(horizontal = SIDE, vertical = 10.dp), fontSize = 17.sp, fontWeight = if (bold) FontWeight.Bold else null)
+fun Words(text: String, bold: Boolean = false, small: Boolean = false) = TextMMD(text, Modifier.padding(horizontal = SIDE, vertical = if (small) 6.dp else 10.dp), fontSize = if (small) 15.sp else 17.sp, fontWeight = if (bold) FontWeight.Bold else null)
 
 /** A message that a screen reader also says aloud. Empty: nothing at all. */
 @Composable
 fun Notice(text: String, below: Boolean = false) {
     if (text.isEmpty()) return
-    if (below) HorizontalDividerMMD(thickness = 1.dp)
+    if (below) HorizontalDividerMMD(thickness = ROW_LINE)
     TextMMD(text, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = SIDE, vertical = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    if (!below) HorizontalDividerMMD(thickness = 1.dp)
+    if (!below) HorizontalDividerMMD(thickness = ROW_LINE)
 }
 
-/** The thin dashed line between rows, as in the mock-up. */
-fun Modifier.dashedBelow() = drawBehind {
-    drawLine(Color.Black, Offset(0f, size.height - 1f), Offset(size.width, size.height - 1f), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())))
+/** The one line between rows: thin, solid and black. */
+val ROW_LINE = 1.dp
+fun Modifier.lineBelow() = drawBehind {
+    val h = ROW_LINE.roundToPx().toFloat() // whole dots, so every line is equally thick
+    drawRect(Color.Black, Offset(0f, size.height - h), Size(size.width, h))
 }
 
 /** A whole row to press, with something small on the right. */
 @Composable
 fun BigRow(text: String, right: String = "", onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).dashedBelow().heightIn(min = 55.dp).padding(horizontal = SIDE, vertical = 8.dp),
+    Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).lineBelow().height(rowHeight()).padding(horizontal = SIDE),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
-    TextMMD(text, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    if (right.isNotEmpty()) TextMMD(right, fontSize = 16.sp)
+    TextMMD(text, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (right.isNotEmpty()) TextMMD(right, fontSize = 16.sp, maxLines = 1)
 }
 
 /** Words to press. */
@@ -111,7 +181,7 @@ fun Press(label: String, says: String = label, onClick: () -> Unit) = TextMMD(la
     fontSize = 16.sp, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline)
 
 @Composable
-fun NewLabel() = TextMMD("New", Modifier.padding(end = SIDE).border(LINE, Color.Black, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+fun NewLabel() = TextMMD("New", Modifier.border(LINE, Color.Black, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold)
 
 /** A labelled box to type in. With [focus] the keyboard opens at once, with the cursor after what is there; there is little room then, so without [showLabel] the page title says what it is for. */
 @Composable
@@ -122,9 +192,9 @@ fun Box(
     val asks = remember { FocusRequester() }
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
-    if (!showLabel) Spacer(Modifier.height(8.dp)) else TextMMD(label, Modifier.padding(start = SIDE, end = SIDE, top = 12.dp, bottom = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    if (!showLabel) Spacer(Modifier.height(4.dp)) else TextMMD(label, Modifier.padding(start = SIDE, end = SIDE, top = 8.dp, bottom = 2.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold)
     TextFieldMMD(field, { val typed = it.text != field.text; field = it; if (typed) onChange(it.text) },
-        Modifier.fillMaxWidth().padding(horizontal = SIDE).border(LINE, Color.Black, RoundedCornerShape(7.dp)).focusRequester(asks).semantics { contentDescription = label },
+        Modifier.fillMaxWidth().padding(horizontal = SIDE).heightIn(max = maxOf(LocalRoom.current - 8.dp, 56.dp)).border(LINE, Color.Black, RoundedCornerShape(8.dp)).focusRequester(asks).semantics { contentDescription = label },
         colors = TextFieldDefaultsMMD.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
         singleLine = singleLine, maxLines = if (singleLine) 1 else 6,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
