@@ -110,16 +110,25 @@ private val LocalRoom = compositionLocalOf { Dp.Infinity }
 /**
  * Whatever does not fit scrolls, and then always shows it can, with the arrows and bar of the kit's lists. Those belong to
  * the kit's lists alone and need more height than is left above a keyboard, so here the bar gives way and the arrows stay.
+ * When something in it comes, goes or gets another line, such as a notice or a list's new name, what is below it has moved.
  */
 @Composable
-private fun Scrolling(modifier: Modifier, error: Say, content: @Composable ColumnScope.() -> Unit) = Row(modifier) {
+private fun Scrolling(modifier: Modifier, error: Say, content: @Composable ColumnScope.() -> Unit) {
+    var tall by remember { mutableIntStateOf(0) }
+    Row(modifier.ignoreStrayTaps(tall)) { Scrolled(error, { tall = it }, content) }
+}
+
+@Composable
+private fun RowScope.Scrolled(error: Say, onHeight: (Int) -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val state = rememberScrollState()
     LaunchedEffect(error) { if (error.text.isNotEmpty()) state.scrollTo(0) } // it is at the top, and the person may be further down
     val scope = rememberCoroutineScope()
     var height by remember { mutableIntStateOf(0) }
     Column(Modifier.weight(1f).fillMaxHeight().onSizeChanged { height = it.height }.verticalScroll(state, flingBehavior = NoGliding)) {
-        Notice(error.text)
-        CompositionLocalProvider(LocalRoom provides if (height == 0) Dp.Infinity else with(LocalDensity.current) { height.toDp() }) { content() }
+        Column(Modifier.onSizeChanged { onHeight(it.height) }) {
+            Notice(error.text)
+            CompositionLocalProvider(LocalRoom provides if (height == 0) Dp.Infinity else with(LocalDensity.current) { height.toDp() }) { content() }
+        }
     }
     if (state.maxValue in 1 until Int.MAX_VALUE) Column(Modifier.width(44.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
         val room = with(LocalDensity.current) { height.toDp() } >= 150.dp

@@ -167,6 +167,14 @@ class JourneyTest {
         }
         press("Beach picnic"); addItems("Napkins"); settle(); archivedUnder(phone.onNodeWithContentDescription("Edit Napkins").fetchSemanticsNode().boundsInRoot.center)
         onList(); listSettings(); settle(); archivedUnder(phone.onNode(hasText("Archive list") and hasClickAction()).fetchSemanticsNode().boundsInRoot.center); onList(); tick("Napkins"); ticked("Napkins", true); back(); sent()
+        // Someone else gives it a shorter name at such a moment: everything below moves up, and what came under the finger must not be pressed.
+        val hut = beach().id; val long = "Everything to bring along to the cabin for the weekend"
+        fun rename(name: String) { phone.runOnUiThread { app.edit(null, listOf(Change("list", hut, mapOf("name" to kotlinx.serialization.json.JsonPrimitive(name))))) }; see(name) }
+        fun renamedUnder(row: String) { rename(long); settle(); val spot = phone.onNode(hasText(row) and hasClickAction()).fetchSemanticsNode().boundsInRoot.let { androidx.compose.ui.geometry.Offset(it.center.x, it.bottom - 8) }
+            rename("Hut"); phone.onRoot().performTouchInput { click(spot) }; Thread.sleep(500) }
+        press("Beach picnic"); listSettings(); renamedUnder("Restore removed items"); see("Archive list"); assertFalse("a stray tap archived the list", app.store.view.value.lists.getValue(hut).archived)
+        press("Shared with"); see("Also people who join later."); renamedUnder("Just me"); phone.onNode(hasText("Everyone") and hasClickAction()).assertIsNotSelected()
+        press("Everyone"); phone.onNode(hasText("Everyone") and hasClickAction()).assertIsSelected(); back(); press("Leave"); see("Archive list"); back(); onList(); back(); rename("Beach picnic"); sent()
         press("Settings"); see("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone."); phone.onNodeWithText("Archived lists").assertDoesNotExist(); back(); see("New list")
     }
     private fun see(a: String, or: String) = phone.waitUntil(20_000) { listOf(a, or).any { phone.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() } }
