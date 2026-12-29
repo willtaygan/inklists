@@ -104,6 +104,7 @@ async function enter(request) {
       const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
       const stop = was && !same && !await mayDrop(n => `${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`);
       await storage.wipe(stop ? { me: was, signed_out: true } : { me: person, since: newId() }, stop || same);
+      if (stop) await api('logout').catch(() => {}); // in here, so that a late answer cannot end the next sign-in
       return stop ? was : null;
     });
   } catch (e) {
@@ -115,7 +116,6 @@ async function enter(request) {
   await store.load();
   tabs?.postMessage('changed');
   if (kept) {
-    await api('logout').catch(() => {}); // before the page can be used again: a late answer would end the next sign-in
     history.replaceState(null, '', '/#/');
     return go();
   }
@@ -161,7 +161,7 @@ function paintLost() {
     h('p', {}, 'InkLists could not keep these changes. The list or item may be gone, or no longer shared with you. Add them again if you still need them.'),
     h('ul', {}, all.map(({ type, set, about }) => {
       const name = set.text ?? set.name ?? about.text ?? (type === 'list' ? 'A list' : 'An item');
-      const what = [set.done && 'completed', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
+      const what = [set.done && 'completed', set.archived && 'archived', set.deleted && 'removed'].filter(Boolean).map(w => `, ${w}`).join('');
       return h('li', {}, h('span', {}, `${name}${type === 'item' && about.list ? ` (${about.list})` : ''}${what}`));
     })),
     h('button', { class: 'main', onclick: () => store.forgetLost().then(() => tabs?.postMessage('changed')) }, 'OK')] : []));
@@ -484,6 +484,8 @@ async function settingsScreen() {
     await pump();
     if (!signedIn()) return;
     const left = await alone(async () => {
+      await store.load();
+      if (store.meta.since !== since) return false; // another window signed in again meanwhile
       if (!await mayDrop(n => `${n} of your changes ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign out and lose ${n === 1 ? 'it' : 'them'}?`)) return false;
       await api('logout');
       await storage.wipe({}, false);

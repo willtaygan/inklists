@@ -174,6 +174,14 @@ try {
   check('edits the server answers gone or rejected are handed back, one line for each item', JSON.stringify(lost()) === want, lost());
   await keeper.store.load(); await keeper.store.sync();
   check('and are still there after closing the app', JSON.stringify(lost()) === want, lost());
+  // One edit that makes a list and an item in it keeps the list's name too. A refused removal is told; one of something gone is not.
+  const [q, inQ] = [id(), id()];
+  keeper.store.send = async body => { const r = await call(server, 'sync', { ...body, ops: [] }, A); r.results = body.ops.map(o => ({ id: o.id, status: o.target === Z ? 'rejected' : 'gone' })); return r; };
+  await keeper.store.forgetLost();
+  await keeper.store.edit([{ type: 'list', target: q, create: true, set: { name: 'Trip' } }, { type: 'item', target: inQ, create: true, list: q, set: { text: 'Map' } }, { type: 'item', target: X, set: { deleted: true } }, { type: 'item', target: Z, set: { deleted: true } }]);
+  await keeper.store.sync();
+  check('a refused item names the list made with it', keeper.store.lost().find(e => e.set.text === 'Map')?.about.list === 'Trip', keeper.store.lost());
+  check('a refused removal is told, a removal of something gone is not', keeper.store.lost().filter(e => e.set.deleted).length === 1, keeper.store.lost());
   await keeper.store.forgetLost(); await keeper.store.load();
   check('until the person has seen them', keeper.store.lost().length === 0 && keeper.store.waiting.length === 0);
 

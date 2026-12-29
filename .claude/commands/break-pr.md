@@ -16,7 +16,7 @@ alone" is not a cause. Search the files and the commit messages for real address
 ## 2. The attack
 
 Start fresh read-only reviewers side by side (subagents that did not build this and are not told what you expect). Each gets the diff
-(`git diff main...HEAD`), the repo and one area. They may run programs in a temporary folder, and change nothing here. Leave out an area
+(`git diff main...HEAD`; with `all` there is no diff: say that the whole repository is under review), the repo and one area. They may run programs in a temporary folder, and change nothing here. Leave out an area
 that the change cannot reach.
 
 1. **Lost edits.** Phones offline for a minute, a day and 40 days; a reply lost after the server saved; two tabs; a restore in the middle;
@@ -50,7 +50,8 @@ most three rounds.** If the third still changes code, the design is wrong: stop,
 ## 5. Open
 
 Show the owner the pull request text: what changes for a person using it, how it was tested, and what it does not cover, with every loss,
-wrong result or security gap that remains named plainly. On their yes, push and open it. First line of the plan: `Next: PR open`.
+wrong result or security gap that remains named plainly. Ask to push the branch;
+on their yes, push. Then ask to open the pull request; on their yes, open it. First line of the plan: `Next: PR open`.
 
 ## After opening
 

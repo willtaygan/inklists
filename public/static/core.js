@@ -53,7 +53,7 @@ export class Store {
   async edit(changes) {
     const v = this.view();
     // about: the names as they are now, in case the server cannot keep the edit. They are not sent.
-    const about = c => { const row = v[`${c.type}s`].get(c.target); return { text: row?.text ?? row?.name, list: v.lists.get(row?.list ?? c.list)?.name }; };
+    const about = c => { const row = v[`${c.type}s`].get(c.target); return { text: row?.text ?? row?.name, list: v.lists.get(row?.list ?? c.list)?.name ?? changes.find(x => x.type === 'list' && x.target === c.list)?.set.name }; };
     const ops = changes.map(c => ({ id: newId(), made_at: this.clock(), base: this.meta.cursor, about: about(c), ...c }));
     const rows = await this.storage.add(ops, this.meta.epoch);
     this.waiting.push(...rows.filter(r => !this.waiting.some(w => w.key === r.key)));
@@ -63,13 +63,14 @@ export class Store {
   /** What the server could not keep, one entry for each item or list: { type, set, about }. Removing what is gone lost nothing. */
   lost() {
     const all = new Map();
-    for (const { type, target, set, about } of this.refused) {
+    for (const { type, target, set, about, status } of this.refused) {
       const e = all.get(target) ?? { type, set: {}, about: {} };
       Object.assign(e.set, set);
+      e.told ||= status === 'rejected';
       for (const k of ['text', 'list']) e.about[k] ??= about?.[k];
       all.set(target, e);
     }
-    return [...all.values()].filter(e => !e.set.deleted);
+    return [...all.values()].filter(e => e.told || !e.set.deleted);
   }
 
   /** The person has seen them. */
@@ -86,7 +87,7 @@ export class Store {
       const batch = this.waiting.slice(0, 200);
       const reply = await this.send({ epoch: this.meta.epoch, cursor: this.meta.cursor, now: this.clock(), ops: batch.map(w => whole(w.op)) });
       const me = reply.me ?? this.meta.me;
-      const refused = batch.map(w => w.op).filter((op, i) => ['gone', 'rejected'].includes(reply.results[i]?.status));
+      const refused = batch.map(({ op }, i) => ({ ...op, status: reply.results[i]?.status })).filter(op => ['gone', 'rejected'].includes(op.status));
       // Lists that are no longer shared with this person leave the phone, items and all.
       const mine = new Set(reply.list_ids ?? this.lists.keys()), dropLists = [...this.lists.keys()].filter(id => !mine.has(id));
       const dropItems = dropLists.length ? [...this.items.values()].filter(i => !mine.has(i.list)).map(i => i.id) : [];
