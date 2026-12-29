@@ -122,9 +122,9 @@ try {
   const mine = await open(safari, 'Ann', iphone), his = await open(edge, 'Ben', big);
   const go = (p, name) => p.getByRole('button', { name }).click();
   await mine.getByLabel('New list').fill('Birthday'); await mine.getByLabel('New list').press('Enter');
-  await ok('a new list says only you can see it', () => mine.getByText('Only you can see this list.').waitFor());
+  await ok('a new list says only you can see it', () => mine.getByText('Only you can see this list').waitFor());
   await mine.getByLabel('Add an item').fill('Cake'); await mine.getByLabel('Add an item').press('Enter');
-  const sharing = async p => { await go(p, 'List settings'); await go(p, /^Shared with/); };
+  const sharing = async p => { await go(p, 'List settings'); await p.locator('dialog').getByRole('button', { name: /^Shared with/ }).click(); };
   await sharing(mine);
   await ok('the sharing page shows the choice', async () => { await mine.getByRole('heading', { name: 'Shared with' }).waitFor(); await mine.getByRole('radio', { name: /^Just me/, checked: true }).waitFor(); });
   check('the names wait until Chosen people is picked', !await mine.getByRole('checkbox', { name: 'Ben' }).isVisible());
