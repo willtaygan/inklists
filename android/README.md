@@ -21,11 +21,11 @@ Both tests start their own private server with an empty database. The second cle
 
 ## Put it on a Kompakt
 
-**With Obtainium.** [Obtainium](https://github.com/ImranR98/Obtainium) installs apps on the Kompakt itself, and works on MuditaOS K 2.0. In Obtainium, add this
-project's GitHub page and tap install. It finds new versions the same way. This needs a published release, and there is none yet.
+**With Obtainium.** [Obtainium](https://github.com/ImranR98/Obtainium) installs apps on the Kompakt itself, and works on MuditaOS K 2.0. In Obtainium, add
+`https://github.com/willtaygan/inklists` and tap install. It finds new versions the same way.
 
 **With a computer and a USB cable.** Open Mudita Center 3.1.0 or later, go to
-Manage Files > App installers, add the app file (APK), click it and accept the warning ([Mudita's steps](https://support.mudita.com/en/support/solutions/articles/77000595285-installing-third-party-apps-via-mudita-center)).
+Manage Files > App installers, add the app file (the APK from this project's Releases page), click it and accept the warning ([Mudita's steps](https://support.mudita.com/en/support/solutions/articles/77000595285-installing-third-party-apps-via-mudita-center)).
 Do the same for each new version.
 
 **Do not put a test build on a phone you will use.** Android does not update an app with one signed by another key, so the test build would have to be

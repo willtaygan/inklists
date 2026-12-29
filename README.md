@@ -9,7 +9,7 @@ Shared lists for a household, on your own server. Works in the browser on phones
 - Edits made offline are sent later and merged item by item.
 - People join with an invite link and choose their own password. A lost phone can be signed out.
 - One small PHP and SQLite app: no build step, no outside services, no tracking.
-- A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, exists as a test version.
+- A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, is in beta: see [`android/`](android/README.md).
 
 **Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it.
 If the maker is removed, an admin who sees the list can change its sharing. Lists only the maker could see are then hidden, and
