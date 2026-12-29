@@ -153,7 +153,7 @@ function eyeIcon() {
   svg.append(make('path', { d: 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z' }), make('circle', { cx: 12, cy: 12, r: 3 }), make('path', { class: 'slash', d: 'M4 20 20 4' }));
   return svg;
 }
-/** A password box with an eye to see what was typed. Sending the form hides it again (see form). */
+/** A password box with an eye to see what was typed. Sending the form or leaving the app hides it again. */
 function passwordBox(label, props) {
   const id = `box-${props.name}`;
   const input = h('input', { id, type: 'password', required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', ...props });
@@ -164,13 +164,15 @@ function passwordBox(label, props) {
   set(false);
   return h('div', { class: 'field' }, h('label', { for: id, id: `${id}-label` }, label), h('div', { class: 'pass' }, input, eye));
 }
+const hidePasswords = () => { for (const i of document.querySelectorAll('.pass input')) i.dispatchEvent(new Event('hide')); };
+addEventListener('pagehide', hidePasswords);
 
 function form(onsubmit, button, ...fields) {
   const error = h('p', { class: 'error', role: 'alert' }), submit = h('button', { class: 'main', type: 'submit' }, button);
   return h('form', { onsubmit: async e => {
     e.preventDefault();
     submit.disabled = true; error.textContent = '';
-    for (const i of e.target.querySelectorAll('.pass input')) i.dispatchEvent(new Event('hide'));
+    hidePasswords();
     try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { error.textContent = x.message; }
     submit.disabled = false;
   } }, ...fields, error, submit);
@@ -182,6 +184,14 @@ function signIn() {
     passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
   h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
 }
+/** Use the invite. If it was used up by a try whose answer got lost, the password was saved then: sign in with it. */
+async function accept(invite, name, password) {
+  const device = deviceName();
+  try { return await api('invite/accept', { invite, password, device }); } catch (e) {
+    if (e.status !== 410) throw e;
+    return api('login', { name, password, device }).catch(x => { throw x.status === 401 ? e : x; });
+  }
+}
 async function welcome(invite) {
   show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your invite…'));
   let name;
@@ -192,7 +202,7 @@ async function welcome(invite) {
   show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
     async ({ password, again }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
-      await enter((await api('invite/accept', { invite, password, device: deviceName() })).person);
+      await enter((await accept(invite, name, password)).person);
     }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
     passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
@@ -369,8 +379,9 @@ async function settingsScreen() {
 // ---- Start ----
 let newer = false;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return clearTimeout(timer);
-  if (newer && !dialog.open) return location.reload(); // an updated app arrived while this was out of sight
+  if (document.hidden) { hidePasswords(); return clearTimeout(timer); }
+  const typed = [...document.querySelectorAll('input')].some(i => i.value && !i.readOnly);
+  if (newer && !dialog.open && !typed) return location.reload(); // an updated app arrived while this was out of sight
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
   pump();
 });

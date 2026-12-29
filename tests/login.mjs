@@ -106,6 +106,15 @@ try {
   check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":1,"to":1}');
   await call(s, 'logout', {}, W);
   check('signing out works', (await call(s, 'sync', {}, W)).status === 401);
+  // Phones type a curly apostrophe, computers a straight one. The second name is stored the way older releases did.
+  for (const [added, typed] of [['O’Brien', "o'brien"], ["D'Arcy", 'D’Arcy']]) {
+    await call(s, 'invite/accept', { invite: inviteOf(admin(s.db, 'add-person', added)), password: 'apostrophe', kind: 'app', device: 'x' });
+    check(`${added} can sign in as ${typed}`, (await call(s, 'login', { name: typed, password: 'apostrophe', kind: 'app', device: 'x' })).ok);
+    let twice; try { twice = admin(s.db, 'add-person', typed); } catch { twice = ''; }
+    check(`and ${typed} is not a second person`, !/invite=/.test(twice));
+  }
+  runPhp(`$p = InkLists\\Db::open(getenv('INKLISTS_DB')); $p->exec("UPDATE people SET name_key = 'o’brien' WHERE name = 'O’Brien'");`, { INKLISTS_DB: s.db });
+  check('a curly apostrophe saved by an older release still matches', (await call(s, 'login', { name: "O'Brien", password: 'apostrophe', kind: 'app', device: 'x' })).ok);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
 } finally { await s.stop(); }
 finish('login');

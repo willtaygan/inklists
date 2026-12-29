@@ -37,7 +37,7 @@ try {
         })(),
         'invite' => (static function () use ($database, $need, $link): string {
             $pdo = Db::open($database);
-            $p = Db::row($pdo, 'SELECT id, name FROM people WHERE name_key = ? AND active = 1', [Auth::nameKey($need(0))])
+            $p = Db::row($pdo, 'SELECT id, name FROM people WHERE ' . Auth::BY_NAME . ' AND active = 1', [Auth::nameKey($need(0))])
                 ?? throw new \RuntimeException('Nobody has that name');
             return "{$p['name']}: " . $link((new Auth($pdo))->invite($p['id']));
         })(),

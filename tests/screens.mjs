@@ -36,10 +36,12 @@ try {
   const eyes = async (p, label, shot) => {
     const box = p.getByLabel(label, { exact: true }), eye = p.locator('.pass', { has: box }).getByRole('button'), name = await box.inputValue();
     const now = async () => `${await box.getAttribute('type')} ${await eye.getAttribute('aria-label')}`;
+    const drawn = () => eye.evaluate(e => { const s = e.querySelector('svg').getBoundingClientRect(); return `${s.width >= 20 && s.height >= 20 ? 'eye' : 'nothing'}${getComputedStyle(e.querySelector('.slash')).display === 'none' ? '' : ' crossed out'}`; });
+    check(`${label}: an open eye is drawn, clear of the words`, await drawn() === 'eye' && await box.evaluate(e => parseFloat(getComputedStyle(e).paddingRight)) >= 48, await drawn());
     const size = await eye.boundingBox();
     check(`${label}: hidden at first, with a big enough eye`, await now() === 'password Show password' && size.width >= 44 && size.height >= 44, [await now(), size]);
     await eye.click();
-    check(`${label}: the eye shows it and sends nothing`, await now() === 'text Hide password' && await box.inputValue() === name && await p.locator('.error:not(:empty)').count() === 0, await now());
+    check(`${label}: the eye shows it and sends nothing`, await now() === 'text Hide password' && await drawn() === 'eye crossed out' && await box.inputValue() === name && await p.locator('.error:not(:empty)').count() === 0, await now());
     check(`${label}: the phone leaves what is typed alone`, await box.evaluate(e => [e.getAttribute('autocapitalize'), e.getAttribute('autocorrect'), e.getAttribute('spellcheck')].join()) === 'off,off,false');
     if (shot) await p.screenshot({ path: `${shots}/${shot}.png` });
     await eye.click();
@@ -169,6 +171,30 @@ try {
   await robin.getByRole('button', { name: 'Sign out of this device' }).click();
   await ok('signing out works', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
 
+  await ok('a password on show is hidden when the app goes out of sight', async () => {
+    const p = await (await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url })).newPage(); p.setDefaultTimeout(9000); await p.goto('/');
+    for (const how of ['visibilitychange', 'pagehide']) {
+      await p.getByLabel('Password', { exact: true }).fill('secret-password'); await p.getByRole('button', { name: 'Show password' }).click();
+      await p.evaluate(how => { Object.defineProperty(document, 'hidden', { get: () => how === 'visibilitychange', configurable: true }); (how === 'pagehide' ? window : document).dispatchEvent(new Event(how)); }, how);
+      if (await p.locator('.pass input[type=text]').count()) throw new Error(`still on show after ${how}`);
+    }
+    // An update that arrived meanwhile waits until nothing typed would be lost.
+    await p.evaluate(() => navigator.serviceWorker?.ready); await p.reload(); await p.getByLabel('Password', { exact: true }).fill('half-typed');
+    await p.evaluate(() => { window.same = true; navigator.serviceWorker?.dispatchEvent(new Event('controllerchange')); Object.defineProperty(document, 'hidden', { get: () => false, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await p.waitForTimeout(700);
+    if (!await p.evaluate(() => window.same) || await p.getByLabel('Password', { exact: true }).inputValue() !== 'half-typed') throw new Error('an update wiped what was typed');
+  });
+  await ok('a lost answer does not cost the invite, and a long name fits', async () => {
+    const name = 'W'.repeat(40), p = await (await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url, serviceWorkers: 'block' })).newPage(); // else the answer cannot be held back here
+    p.setDefaultTimeout(9000); await p.goto(`/#invite=${inviteOf(admin(s.db, 'add-person', name))}`);
+    await p.getByRole('heading', { name: `Hello, ${name}` }).waitFor();
+    const [wide, screenWide] = await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    if (wide > screenWide) throw new Error(`the page is ${wide} wide on a ${screenWide} screen`);
+    await p.route('**/invite/accept', async r => { await r.fetch(); await r.abort(); }, { times: 1 });
+    for (const label of [/^New password/, 'The same password again']) await p.getByLabel(label).fill('a-good-password');
+    await p.getByRole('button', { name: 'Save and open my lists' }).click(); await p.getByText('There is no connection').waitFor();
+    await p.getByRole('button', { name: 'Save and open my lists' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+  });
   const guest = await (await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url })).newPage(); guest.setDefaultTimeout(9000);
   await guest.goto('/'); await guest.getByLabel('Your name').fill('ROBIN'); await guest.getByLabel('Password', { exact: true }).fill('Robin-password');
   await ok('the eye on the sign-in page, light', () => eyes(guest, 'Password', '6-signin-eye-light'));

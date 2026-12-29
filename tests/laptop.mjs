@@ -22,6 +22,25 @@ try {
   await page.getByRole('button', { name: 'Hardware store' }).click();
   await page.getByRole('checkbox', { name: 'Wood glue' }).focus(); await page.keyboard.press('Space');
   await page.locator('ul[aria-label=Ticked] [aria-label="Wood glue"]').waitFor(); check('Space ticks', true);
+  // What ticking looks like: a filled blue circle and a blue line through the words, and gray otherwise.
+  const looks = t => page.evaluate(async t => {
+    const tick = document.querySelector(`[role=checkbox][aria-label="${t}"]`), line = tick.closest('li').querySelector('.words span');
+    await Promise.all(line.getAnimations().map(a => a.finished));
+    const c = getComputedStyle(tick, '::before'), l = getComputedStyle(line);
+    return [c.backgroundColor, c.borderTopColor, l.textDecorationLine, l.textDecorationLine === 'none' ? '' : l.textDecorationColor].join('|');
+  }, t);
+  const plain = 'rgba(0, 0, 0, 0)|rgb(61, 61, 61)|none|', blue = c => `${c}|${c}|line-through|${c}`;
+  check('a ticked item is crossed off in blue, the others are not', await looks('Wood glue') === blue('rgb(47, 91, 135)') && await looks('Deck screws') === plain, [await looks('Wood glue'), await looks('Deck screws')]);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  check('and in the dark', await looks('Wood glue') === blue('rgb(156, 195, 232)'), await looks('Wood glue'));
+  await page.emulateMedia({ colorScheme: 'light', forcedColors: 'active' });
+  const middle = async t => { const b = await page.getByRole('checkbox', { name: t }).boundingBox(); return (await page.screenshot({ clip: { x: b.x + b.width / 2 - 2, y: b.y + b.height / 2 - 2, width: 4, height: 4 } })).toString('base64'); };
+  const [on, off] = [await middle('Wood glue'), await middle('Deck screws')];
+  check('high contrast shows which circles are ticked', on !== off, [on, off]);
+  await page.emulateMedia({ colorScheme: 'light', forcedColors: 'none' });
+  await page.locator('#toast button').focus();
+  const [ring, bar] = await page.evaluate(() => [getComputedStyle(document.activeElement).outlineColor, getComputedStyle(document.getElementById('toast')).backgroundColor]);
+  check('the focus ring on Undo can be seen', ring !== bar, [ring, bar]);
   await page.getByRole('button', { name: 'Edit Deck screws' }).focus(); await page.keyboard.press('Enter');
   await page.keyboard.press('Escape'); check('Escape closes the edit box', !await page.locator('dialog').evaluate(d => d.open));
   const tab = await page.context().newPage(); await tab.goto(page.url());

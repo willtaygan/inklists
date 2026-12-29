@@ -20,9 +20,12 @@ final class Auth
 
     public function __construct(private readonly PDO $pdo) {}
 
+    /** Finds a person by nameKey. Older releases saved the curly apostrophe that phones type. */
+    public const BY_NAME = "replace(name_key, '’', '''') = ?";
+
     public static function nameKey(string $name): string
     {
-        return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', $name)));
+        return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', str_replace('’', "'", $name))));
     }
 
     public function addPerson(string $name, bool $admin = false): array
@@ -31,7 +34,7 @@ final class Auth
         if ($name === '' || mb_strlen($name) > 40 || preg_match('/\p{C}/u', $name)) {
             throw new HttpError(422, 'bad_name', 'Use a name of 1 to 40 characters.');
         }
-        if (Db::row($this->pdo, 'SELECT 1 FROM people WHERE name_key = ?', [self::nameKey($name)])) {
+        if (Db::row($this->pdo, 'SELECT 1 FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
             throw new HttpError(409, 'name_taken', 'Someone already has that name.');
         }
         $id = Db::id('p');
@@ -109,7 +112,7 @@ final class Auth
                 Db::run($this->pdo, 'INSERT INTO login_attempts(key, at) VALUES (?,?)', [$k, $now]);
             }
         });
-        $person = Db::row($this->pdo, 'SELECT * FROM people WHERE name_key = ? AND active = 1', [$key]);
+        $person = Db::row($this->pdo, 'SELECT * FROM people WHERE ' . self::BY_NAME . ' AND active = 1', [$key]);
         $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match. Check how you typed both.');
         if (($person['password_hash'] ?? null) === null || strlen($password) > 200) {
             password_hash('x', PASSWORD_ARGON2ID, self::COST); // same wait as a real check, so names cannot be probed
