@@ -93,7 +93,7 @@ class JourneyTest {
         press("Clear completed"); gone("Milk"); gone("Completed ("); see("Cleared 1 item. For 30 days, List settings can restore it."); shot("23-cleared"); press("Undo"); ticked("Milk", true); sent()
         press("Clear completed"); gone("Milk"); sent()
         tick("Eggs"); ticked("Eggs", true); box("Bread").assertIsDisplayed(); press("Hide"); hidden("Eggs", 1); press("Undo"); ticked("Eggs", false); sent()
-        addItems("Mistake"); see("Mistake"); press("Undo"); gone("Mistake"); sent()
+        addItems("Mistake"); see("Mistake"); press("Undo"); see("Removed “Mistake”."); box("Mistake").assertDoesNotExist(); sent()
         tick("Bread"); hidden("Bread", 1); shot("20-completed-hidden")
         tick("Eggs"); hidden("Eggs", 2); see("Everything here is completed."); shot("21-all-completed"); press("Undo"); ticked("Eggs", false); gone("Everything"); sent()
     }
@@ -127,7 +127,7 @@ class JourneyTest {
         press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list")
         back(); see("Offline. Showing what this phone last saw."); signal(true); Thread.sleep(3000)
     }
-    /** Sharing with everyone takes 9 seconds to arrive here, and after sharing with chosen people the next sync fails: see test-phone.mjs. */
+    /** Sharing with everyone takes 9 seconds to arrive here, and after sharing with chosen people the next sync fails, the second time because the phone was signed out: see test-phone.mjs. */
     @Test fun step2c_slowSharing() {
         // A first Save still on its way, left with Back and Stay, and then another choice: the last one is what counts.
         press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); press("Just me"); press("Save"); see("Saved. Shared with: Just me.")
@@ -135,7 +135,10 @@ class JourneyTest {
         Thread.sleep(9000); press("Shared with"); see("Also people who join later."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected()
         // Saved, but this phone could not hear who sees it now: it does not name the old choice.
         press("Chosen people"); tick("B"); press("Save"); see("Saved."); phone.onNodeWithText("Saved. Shared with", substring = true).assertDoesNotExist()
-        press("Shared with"); see("Also people who join later."); box("B").assertIsOn(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")
+        press("Shared with"); see("Also people who join later."); box("B").assertIsOn()
+        // Saved, and then signed out: that is what it says.
+        tick("C"); press("Save"); see("You were signed out of InkLists."); Thread.sleep(500); see("You were signed out of InkLists."); phone.onNodeWithText("Saved", substring = true).assertDoesNotExist()
+        signIn("A-password"); press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); box("C").assertIsOn(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
