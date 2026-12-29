@@ -37,6 +37,7 @@ is a link, or uses values from the environment, it leaves that file alone and sh
 | Upgrade | `sudo bash inklists/deploy/go-live.sh` from the new package |
 | Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` |
 | Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
+| Update its part of the Caddyfile, when an upgrade says so | `sudo bash /srv/inklists/current/deploy/caddy-site.sh update` |
 | Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |
 
 **If an upgrade was cut off** (power, a lost machine), run `go-live.sh` from the same package again. It finds the lists and finishes.

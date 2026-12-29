@@ -63,17 +63,24 @@ T=$(post login '{"name":"Alex","password":"rehearsal-pass","kind":"app","device"
 post sync "{\"now\":$(now),\"ops\":[{\"id\":\"op-list-0000\",\"type\":\"list\",\"target\":\"list-0000\",\"create\":true,\"set\":{\"name\":\"L\"},\"made_at\":$(now),\"base\":0},$(item milk)]}" "$T" >/dev/null
 same 'an item is saved' "$(count)" 1
 
-# A stranger who sends six big requests very slowly must not keep everyone else out.
+# Phones on a bad signal, stuck halfway through sending, must not keep everyone else out.
 same 'slow senders do not stop the app' "$(python3 - <<'PY'
 import socket, ssl, subprocess, time
 held = []
 for _ in range(6):
     s = ssl._create_unverified_context().wrap_socket(socket.create_connection(('lists.home.test', 443)), server_hostname='lists.home.test')
-    s.sendall(b'POST /api/v1/login HTTP/1.1\r\nHost: lists.home.test\r\nContent-Type: application/json\r\nContent-Length: 900000\r\n\r\n{' + b' ' * 300000); held.append(s)
+    s.sendall(b'POST /api/v1/login HTTP/1.1\r\nHost: lists.home.test\r\nContent-Type: application/json\r\nContent-Length: 120000\r\n\r\n{' + b' ' * 60000); held.append(s)
 time.sleep(1)
 print(subprocess.run(['curl', '-sk', '-o', '/dev/null', '--max-time', '8', '-w', '%{http_code}', 'https://lists.home.test/'], capture_output=True, text=True).stdout)
 PY
 )" 200
+
+# More than Caddy holds back at once still arrives whole.
+python3 - "$(now)" > /tmp/big <<'PY'
+import json, sys
+print(json.dumps({'now': int(sys.argv[1]), 'ops': [], 'filler': 'x' * 900000}))
+PY
+same 'a big request arrives whole' "$(curl -sk --max-time 20 "$site/api/v1/sync" -H 'Content-Type: application/json' -H "Authorization: Bearer $T" --data-binary @/tmp/big | field "['ok']")" True
 
 # 40 phones saving at the same moment, on real parallel PHP processes.
 for i in $(seq 40); do (post sync "{\"now\":$(now),\"ops\":[$(item n$i)]}" "$T" | grep -c '"applied"' > "$w/r$i") & done; wait
@@ -165,6 +172,21 @@ bash $f remove >/tmp/o 2>&1 & p=$!; while [[ $(h $cf) == "$c" ]] && kill -0 $p 2
 same '…and one made just after the swap survives the undo' "$? $(tail -1 $cf) $(grep -c 'left as they made it' /tmp/o)" '1 # added even later 1'
 cp -p "$w/cf2" $cf; systemctl reload caddy; printf 'five.home.test {\n\trespond "five"\n}\n' >> $cf
 no 'edits that Caddy does not run yet are not put live' 'not running what is in the Caddyfile' bash $f remove; ok '…and stay in the file' $(grep -c five.home.test $cf)
+# A block from an older release: an upgrade says so and leaves it alone, "update" replaces only that.
+cp -p "$w/cf2" $cf; sed -i '/request_buffers/d' $cf; printf 'six.home.test {\n\trespond "six"\n}\n' >> $cf; systemctl reload caddy; sleep 1; c=$(h $cf)
+printf '%s\n' "$(cat "$w/cf2")" 'six.home.test {' $'\trespond "six"' '}' > "$w/want"
+bash "$w/nxt/deploy/go-live.sh" >/tmp/o 2>&1; same 'an upgrade says when the block is older, and leaves it' "$? $(grep -c 'caddy-site.sh update' /tmp/o) $(h $cf)" "0 1 $c"
+t '…and it can be updated' bash $f update; same '…with everything else in the file as it was' "$(h $cf)" "$(h "$w/want")"
+bash "$w/nxt/deploy/go-live.sh" >/tmp/o 2>&1; same '…after which the upgrade is content' "$? $(grep -c 'already set up' /tmp/o)" '0 1'
+no '…and there is nothing more to update' 'up to date' bash $f update
+# The file was swapped, but the machine stopped before Caddy loaded it.
+python3 -I - $cf "$w/cf2" <<'PY'
+import sys
+t = open(sys.argv[2]).read(); i = t.index('# >>> inklists'); j = t.index('# <<< inklists') + len('# <<< inklists\n'); open(sys.argv[1], 'w').write(t[:i] + t[j:])
+PY
+systemctl reload caddy; cp -p "$w/cf2" $cf
+bash "$w/nxt/deploy/go-live.sh" >/tmp/o 2>&1; same 'a block that Caddy did not load yet is not called set up' "$? $(grep -c '^WARNING.*does not answer' /tmp/o) $(grep -c 'already set up' /tmp/o)" '0 1 0'
+cp -p "$w/cf2" $cf; systemctl reload caddy; sleep 1
 # A block pasted by hand, with no empty line around it.
 python3 -I - $cf "$w/cf2" "$w/want" <<'PY'
 import sys

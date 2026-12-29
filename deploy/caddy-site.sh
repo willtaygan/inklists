@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Adds or removes ONLY the marked inklists block in the Caddyfile:  sudo bash caddy-site.sh add|remove|check
+# Adds, updates or removes ONLY the marked inklists block in the Caddyfile:  sudo bash caddy-site.sh add|update|remove|check
 # Validates first, keeps a copy of the file it replaces, and puts that copy back if any existing site
 # answers differently afterwards, or if it is interrupted. "check" only says whether this Caddyfile is one it can change.
 set -euo pipefail
 fail() { echo "caddy-site: $*" >&2; exit 1; }
 (( EUID == 0 )) || fail 'run with sudo.'
 op=${1:-}
-[[ $op == add || $op == remove || $op == check ]] || fail 'usage: caddy-site.sh add|remove|check'
+[[ $op == add || $op == update || $op == remove || $op == check ]] || fail 'usage: caddy-site.sh add|update|remove|check'
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 live=/etc/caddy/Caddyfile
 host=$(sed -n 's/^host=//p' /etc/inklists.conf)
@@ -14,7 +14,7 @@ host=$(sed -n 's/^host=//p' /etc/inklists.conf)
 by_hand() {
     echo "caddy-site: $1" >&2
     if [[ $op == remove ]]; then echo 'Delete the block between "# >>> inklists" and "# <<< inklists" yourself, and reload Caddy.' >&2
-    else { echo 'Add this block yourself, with both marker lines, reload Caddy, and run go-live.sh again:'; echo; sed "s/SITE_HOST/$host/" caddy-block.txt; } >&2; fi
+    else { echo 'Put this block there yourself (in place of the old one, if there is one), with both marker lines, reload Caddy, and run go-live.sh again:'; echo; sed "s/SITE_HOST/$host/" caddy-block.txt; } >&2; fi
     exit 1
 }
 [[ ! -L $live ]] || by_hand "$live is a link to a file kept somewhere else, so this script leaves it alone."
@@ -73,8 +73,12 @@ else:
     if text.count(first) != 1 or text.count(last) != 1:
         sys.exit('caddy-site: the marked block is not there exactly once; nothing changed.')
     i, j = text.index(first), text.index(last) + len(last) + 1
+    if op == 'update' and text[i:j] == block:
+        sys.exit('caddy-site: the block is up to date; nothing to do.')
     above = text[:i]   # with the empty line that "add" put there; a block pasted by hand may have none
     result = (above[:-1] if above == '\n' or above.endswith('\n\n') else above) + text[j:]
+    if op == 'update':
+        result = above + block + text[j:]
 with open(out, 'w', encoding='utf-8', newline='') as f:
     f.write(result)
 PY
@@ -134,7 +138,7 @@ ok() {  # the certificate for a new site can take a minute
     while :; do
         after=$(answers)
         code=$(answer https "$host" --no-insecure)
-        [[ $after != "$before" ]] || [[ $op == add && $code != 200* ]] || return 0
+        [[ $after != "$before" ]] || [[ $op != remove && $code != 200* ]] || return 0
         (( SECONDS < end )) || break
         sleep 2
     done
