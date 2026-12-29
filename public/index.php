@@ -145,7 +145,7 @@ try {
             reply(['ok' => true]);
         case '/api/v1/people/invite':
             Auth::requireAdmin($me);
-            reply(['ok' => true, 'invite' => $auth->invite($text('id'))]);
+            reply(['ok' => true, 'invite' => $auth->invite($text('id'), $me)]);
         case '/api/v1/people/remove':
             $auth->removePerson($me, $text('id'));
             reply(['ok' => true]);

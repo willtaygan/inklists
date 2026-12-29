@@ -28,20 +28,25 @@ final class Auth
         return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', str_replace('’', "'", $name))));
     }
 
-    /** @param bool $back may bring back someone who was removed, with the lists that only they could see */
-    public function addPerson(string $name, bool $admin = false, bool $back = true): array
+    /** @param ?array $by who invites them; nobody on the server itself. Only an admin can bring back someone who was removed, with the lists only they could see. */
+    public function addPerson(string $name, bool $admin = false, ?array $by = null): array
     {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 40 || preg_match('/\p{C}/u', $name)) {
             throw new HttpError(422, 'bad_name', 'Use a name of 1 to 40 characters.');
         }
-        if (Db::row($this->pdo, 'SELECT 1 FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
+        $limited = $by !== null && !$by['is_admin'];
+        if ($has = Db::row($this->pdo, 'SELECT id, name, password_hash FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
+            // Someone who is not an admin cannot open the people list, so this is how they get back a link they lost.
+            if ($limited && $has['password_hash'] === null && Db::row($this->pdo, 'SELECT 1 FROM invites WHERE person_id = ? AND made_by = ?', [$has['id'], $by['id']])) {
+                return ['id' => $has['id'], 'name' => $has['name'], 'invite' => $this->invite($has['id'], $by)];
+            }
             throw new HttpError(409, 'name_taken', 'Someone already has that name.');
         }
         // Someone who was removed and is invited again gets the lists that only they could see back.
         foreach (Db::all($this->pdo, 'SELECT id, name FROM people WHERE active = 0 ORDER BY created_at DESC') as $was) {
             if (self::nameKey($was['name']) === self::nameKey($name)) {
-                if (!$back) {
+                if ($limited) {
                     throw new HttpError(409, 'was_removed', 'Someone with that name was removed. Only the person who runs InkLists can invite them again. If this is someone else, use a different name.');
                 }
                 Db::write($this->pdo, function () use ($was, $name, $admin): void {
@@ -49,26 +54,26 @@ final class Auth
                         [$name, self::nameKey($name), (int)$admin, $was['id']]);
                     Sharing::peopleChanged($this->pdo, $was['id']);
                 });
-                return ['id' => $was['id'], 'name' => $name, 'invite' => $this->invite($was['id'])];
+                return ['id' => $was['id'], 'name' => $name, 'invite' => $this->invite($was['id'], $by)];
             }
         }
         $id = Db::id('p');
         Db::run($this->pdo, 'INSERT INTO people(id, name, name_key, is_admin, created_at) VALUES (?,?,?,?,?)',
             [$id, $name, self::nameKey($name), (int)$admin, Db::nowMs()]);
-        return ['id' => $id, 'name' => $name, 'invite' => $this->invite($id)];
+        return ['id' => $id, 'name' => $name, 'invite' => $this->invite($id, $by)];
     }
 
     /** A new invite replaces any earlier unused one. Used for a first sign-in and for a forgotten password. */
-    public function invite(string $personId): string
+    public function invite(string $personId, ?array $by = null): string
     {
         $token = bin2hex(random_bytes(24));
-        Db::write($this->pdo, function () use ($personId, $token): void {
+        Db::write($this->pdo, function () use ($personId, $token, $by): void {
             if (!Db::row($this->pdo, 'SELECT 1 FROM people WHERE id = ? AND active = 1', [$personId])) {
                 throw new HttpError(404, 'no_person', 'That person was not found.');
             }
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ?', [$personId]);
-            Db::run($this->pdo, 'INSERT INTO invites VALUES (?,?,?,NULL)',
-                [hash('sha256', $token), $personId, Db::nowMs() + self::INVITE_LIFE]);
+            Db::run($this->pdo, 'INSERT INTO invites(token_hash, person_id, expires_at, made_by) VALUES (?,?,?,?)',
+                [hash('sha256', $token), $personId, Db::nowMs() + self::INVITE_LIFE, $by['id'] ?? null]);
         });
         return $token;
     }
@@ -209,7 +214,7 @@ final class Auth
                 throw new HttpError(404, 'no_person', 'That person was not found.');
             }
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [Db::nowMs(), $personId]);
-            Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ?', [$personId]);
+            Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ? OR (made_by = ? AND used_at IS NULL)', [$personId, $personId]); // or they could come back with a link they kept
             Sharing::peopleChanged($this->pdo, $personId);
             // Only their own lists come back if they are invited again. Others would have to choose them anew.
             Db::run($this->pdo, 'DELETE FROM list_people WHERE person_id = ? AND list_id NOT IN (SELECT id FROM lists WHERE created_by = ?)', [$personId, $personId]);
@@ -241,7 +246,7 @@ final class Auth
         if (!$me['can_invite']) {
             self::requireAdmin($me);
         }
-        return $this->addPerson($name, back: $me['is_admin']);
+        return $this->addPerson($name, by: $me);
     }
 
     public static function requireAdmin(array $me): void

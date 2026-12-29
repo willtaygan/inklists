@@ -13,7 +13,7 @@ Shared lists for a household, on your own server. Works in the browser on phones
 
 **Who can invite.** An admin, which is whoever installed it. An admin can let others invite new people too: Settings, People, Manage,
 Can invite other people. That allows nothing else: only an admin can remove people, make new password links, sign out other people's
-devices, or invite back someone who was removed.
+devices, or invite back someone who was removed. Removing someone also stops the invites they sent that nobody has used yet.
 
 **Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it.
 If the maker is removed, an admin who sees the list can change its sharing. Lists only the maker could see are then hidden, and
@@ -46,7 +46,7 @@ reloads PHP, which can interrupt a page that another PHP site is making at that 
 | To | Run on the server |
 |---|---|
 | Upgrade | `sudo bash inklists/deploy/go-live.sh` from the new package |
-| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` (one release back) |
+| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` (one release back; not after an upgrade that changed the database) |
 | Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
 | Update its part of the Caddyfile, when an upgrade says so | `sudo bash /srv/inklists/current/deploy/caddy-site.sh update` |
 | Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |

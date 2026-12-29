@@ -61,6 +61,22 @@ try {
     check(`${p} stays for the admin only`, (await call(s, p, b, R)).error === 'admin_only');
   check('and Robin sees and signs out only their own devices', (await call(s, 'devices', {}, R)).devices.every(d => d.person === 'Robin')
     && (await call(s, 'devices/sign-out', { id: (await call(s, 'devices', {}, W)).devices.find(d => d.person === 'Eve').id }, R)).status === 404);
+  // A lost link: whoever made it can get a new one until that person has joined, and nobody else can.
+  const add = (name, token) => call(s, 'people/add', { name }, token), works = async invite => (await call(s, 'invite/check', { invite })).ok === true;
+  const hal = await add('Hal', R), hal2 = await add('hal', R);
+  check('Robin gets a new link for someone they invited, and the earlier one stops', hal2.ok && hal2.person.id === hal.person.id && hal2.person.name === 'Hal' && !await works(hal.person.invite) && await works(hal2.person.invite), hal2);
+  const ivy = await add('Ivy', W);
+  check('but not for someone the admin invited', (await add('Ivy', R)).error === 'name_taken' && await works(ivy.person.invite));
+  const hal3 = await call(s, 'people/invite', { id: hal.person.id }, W);
+  check('nor once the admin made the link', (await add('Hal', R)).error === 'name_taken' && await works(hal3.invite));
+  check('nor for someone who has joined', (await add('Eve', R)).error === 'name_taken');
+  const jo = await add('Jo', W); await allow(jo.person.id, true);
+  const J = (await call(s, 'invite/accept', { invite: jo.person.invite, password: 'jo-password', kind: 'app', device: 'J1' })).token;
+  const spare = await add('Spare', J), joined = await add('Kim', J), K = (await call(s, 'invite/accept', { invite: joined.person.invite, password: 'kim-password', kind: 'app', device: 'K1' })).token;
+  await call(s, 'people/remove', { id: jo.person.id }, W);
+  check('removing someone stops the links they made that nobody used', !await works(spare.person.invite) && await works(ivy.person.invite) && (await call(s, 'sync', {}, K)).ok, spare);
+  for (const p of [hal, ivy, spare, joined]) await call(s, 'people/remove', { id: p.person.id }, W);
+
   await allow(eve.person.id, true); await call(s, 'people/remove', { id: eve.person.id }, W);
   const turnedAway = await call(s, 'people/add', { name: ' EVE ' }, R);
   check('someone who was removed is not brought back by Robin', turnedAway.status === 409 && turnedAway.error === 'was_removed' && !(await call(s, 'people', {}, W)).people.some(p => p.name.toLowerCase() === 'eve'), turnedAway);

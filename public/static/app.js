@@ -654,7 +654,7 @@ async function settingsScreen(from) {
   const share = ({ name, joined }, token) => {
     const url = `${location.origin}/#invite=${token}`;
     ask(h('h2', {}, joined ? `New password link for ${name}` : `Invite for ${name}`), h('p', {}, 'Send this link to them only. It works once, for 7 days.'), h('p', {}, h('code', {}, url)),
-      me.is_admin ? null : h('p', {}, 'Share or copy it now. You can’t open it again here.'),
+      me.is_admin ? null : h('p', {}, 'If you lose it, invite the same name again for a new link. This one then stops working.'),
       joined ? null : h('p', { class: 'soft' }, `${name} will see lists shared with everyone. To share others, open a list and tap the line under its name.`),
       h('div', { class: 'bar' }, h('button', { class: 'main', onclick: async e => {
         if (navigator.share) return navigator.share({ url }).catch(() => {});
@@ -689,7 +689,7 @@ async function settingsScreen(from) {
       say(p.can_invite ? `${p.name} can no longer invite people.` : `${p.name} can now invite other people, in Settings.`); draw();
     })]]),
     ['Remove from InkLists', 'Signs them out everywhere. Lists they shared stay.', () => {
-      if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
+      if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.${p.can_invite ? ' Invites they sent that nobody used yet stop working.' : ''}`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
     }, 'danger']);
   await draw();
   out.hidden = false;

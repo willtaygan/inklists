@@ -176,9 +176,13 @@ try {
   await ok('a removed person’s name is refused in words, and stays typed in', async () => { await his.getByText('Someone with that name was removed.').waitFor(); must(await his.getByLabel('Name of someone to invite').inputValue() === 'Cat'); });
   await his.getByLabel('Name of someone to invite').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
   await ok('a new person gets an invite link', () => his.getByRole('heading', { name: 'Invite for Fay' }).waitFor());
-  check('and Ben is told that it is shown once', (await his.locator('dialog').innerText()).includes('You can’t open it again here.'));
+  check('and Ben is told how to get it again', (await his.locator('dialog').innerText()).includes('invite the same name again for a new link'));
   await both4(his, '15-invite-laptop');
   check('the link is Fay’s', (await call(s, 'invite/check', { invite: inviteOf(await his.locator('dialog code').innerText()) })).name === 'Fay');
+  const link = async () => inviteOf(await his.locator('dialog code').innerText()), lost = await link();
+  await his.mouse.click(5, 5); await his.locator('dialog').waitFor({ state: 'hidden' }); await his.waitForTimeout(700); // a stray click beside it
+  await his.getByLabel('Name of someone to invite').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
+  await ok('after a stray click the same name gives a new link', async () => { await his.getByRole('heading', { name: 'Invite for Fay' }).waitFor(); must(await link() !== lost && (await call(s, 'invite/check', { invite: await link() })).name === 'Fay'); });
   await go(his, 'Close');
   check('no screen reported an error', errors.length === 0, errors);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
