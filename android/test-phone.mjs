@@ -38,7 +38,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
   const send = async ops => { const r = await call(server, 'sync', { epoch: '', cursor: 0, now: Date.now(), ops: ops.map(o => ({ id: id(), type: 'item', made_at: Date.now(), base: 0, ...o })) }, tokens.B); if (!r.ok) throw new Error(r.error); return r; };
   const items = async () => { const r = await send([]); const g = r.lists.find(l => l.name === 'Groceries').id; return r.items.filter(i => i.list === g); };
   const has = async (text, want) => { const i = (await items()).filter(x => x.text === text); return i.length === 1 && Object.entries(want).every(([k, v]) => i[0][k] === v); };
-  const add = async (list, ...texts) => { let n = Date.now(); await send(texts.map(text => ({ target: id(), create: true, list, set: { text }, made_at: n++ }))); };
+  const add = async (list, ...texts) => { let n = Date.now() - 1000; await send(texts.map(text => ({ target: id(), create: true, list, set: { text }, made_at: n++ }))); };
 
   await Promise.all([adb('install', '-r', '-t', join(here, 'app/build/outputs/apk/debug/app-debug.apk')), adb('install', '-r', '-t', join(here, 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'))]);
   await adb('shell', 'pm', 'clear', APP);

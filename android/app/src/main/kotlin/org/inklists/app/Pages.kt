@@ -38,11 +38,12 @@ private val byAge = compareBy<ItemRow>({ it.createdAt }, { it.id })
 /** What is wrong with a name or an item, or null. The box may hold anything; only what the server accepts is saved. */
 private fun wrong(text: String, max: Int) = lengthOf(tidy(text)).let { if (it > max) "That is ${it - max} characters too long. The most is $max." else null }
 
+/** Goes below the rows, never above: it comes and goes by itself, and must not move a row from under a finger. */
 @Composable
 private fun Status(app: InkLists, view: View) {
     val p = app.problem
-    Notice(app.notice)
-    Notice(if (p.isEmpty()) "" else if (view.waiting > 0) "$p. ${changes(view.waiting)} will be sent later." else "$p. Showing what this phone last saw.")
+    Notice(app.notice, below = true)
+    Notice(if (p.isEmpty()) "" else if (view.waiting > 0) "$p. ${changes(view.waiting)} will be sent later." else "$p. Showing what this phone last saw.", below = true)
 }
 
 // ---- Signing in ----
@@ -122,11 +123,11 @@ fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
     val lists = remember(view) { view.lists.values.filter { it.archived == archived }.sortedWith(compareBy({ it.createdAt }, { it.id })) }
     Page(if (archived) "Archived lists" else "Lists", onBack = if (archived) nav::back else null, action = if (archived) null else "Settings" to { nav.open("settings") }, scroll = false,
         buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
-        Status(app, view)
         if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else "No lists yet. Make your first one, like “Groceries”.")
         LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
             items(lists) { l -> BigRow(l.name, left[l.id]?.let { "$it left" } ?: "Nothing left") { nav.open("list/${l.id}") } }
         }
+        Status(app, view)
     }
 }
 
@@ -172,7 +173,6 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
         if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
         MainButton("Add item") { nav.open("add/$id") }
     }) {
-        Status(app, view)
         if (list.archived) Notice("This list is archived.")
         if (open.isEmpty() && ticked.isEmpty()) Words("Nothing on this list yet.")
         LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
@@ -186,6 +186,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
             }
             items(ticked) { ItemLine(app, nav, it) }
         }
+        Status(app, view)
     }
 }
 
@@ -249,7 +250,6 @@ fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
 fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
     val rows = remember(view) { val since = System.currentTimeMillis() - KEEP_REMOVED_MS; view.items.values.filter { it.list == id && it.deleted && (it.deletedAt ?: 0) > since }.sortedByDescending { it.deletedAt } }
     Page("Removed items", onBack = nav::back, scroll = false) {
-        Status(app, view)
         Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.")
         LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
             items(rows) { i ->
@@ -259,13 +259,13 @@ fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
                 }
             }
         }
+        Status(app, view)
     }
 }
 
 // ---- Settings ----
 @Composable
 fun SettingsPage(app: InkLists, view: View, nav: Nav) = Page("Settings", onBack = nav::back) {
-    Status(app, view)
     Words("Signed in as ${view.meta.me?.name}.", bold = true)
     Words(view.meta.server.substringAfter("://"))
     HorizontalLine()
@@ -273,6 +273,7 @@ fun SettingsPage(app: InkLists, view: View, nav: Nav) = Page("Settings", onBack 
     BigRow("Sign out of this phone") { nav.open("signout") }
     Words("To invite people or see signed-in devices, open InkLists in a web browser.")
     Words("Version ${BuildConfig.VERSION_NAME}")
+    Status(app, view)
 }
 
 @Composable

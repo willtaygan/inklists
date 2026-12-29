@@ -93,7 +93,8 @@ class JourneyTest {
     }
     @Test fun step8_longListAndSettings() {
         press("Camping"); see("Item 1"); shot("10-long-list")
-        phone.onNodeWithText("Item 1").performTouchInput { swipeUp(startY = 200f, endY = -200f) }; phone.waitForIdle(); shot("11-scrolled")
+        box("Item 1").assertIsDisplayed(); phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 200f) }
+        phone.waitUntil(5_000) { phone.onAllNodes(isToggleable() and hasContentDescription("Item 1")).fetchSemanticsNodes().isEmpty() }; see("Item 6"); shot("11-scrolled")
         back(); press("Settings"); shot("12-settings"); press("Sign out of this phone"); shot("13-sign-out"); press("Sign out"); see("Server address")
         phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting())
     }

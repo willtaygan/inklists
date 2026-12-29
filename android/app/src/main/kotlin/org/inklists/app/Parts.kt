@@ -82,10 +82,11 @@ fun Words(text: String, bold: Boolean = false) = TextMMD(text, Modifier.padding(
 
 /** A message that a screen reader also says aloud. Empty: nothing at all. */
 @Composable
-fun Notice(text: String) {
+fun Notice(text: String, below: Boolean = false) {
     if (text.isEmpty()) return
+    if (below) HorizontalDividerMMD(thickness = 1.dp)
     TextMMD(text, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = SIDE, vertical = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    HorizontalDividerMMD(thickness = 1.dp)
+    if (!below) HorizontalDividerMMD(thickness = 1.dp)
 }
 
 /** The thin dashed line between rows, as in the mock-up. */
