@@ -112,6 +112,10 @@ try {
     check(`nothing runs off the side (${n})`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
 
+  await alex.getByLabel('New list').fill('a' + '🎂'.repeat(80)); await alex.getByLabel('New list').press('Enter');
+  await ok('a long list name is cut between characters, not inside one', () => alex.getByRole('heading', { name: 'a' + '🎂'.repeat(79), exact: true }).waitFor());
+  await alex.getByRole('button', { name: 'All lists' }).click();
+
   await alex.getByRole('button', { name: 'Settings' }).click();
   await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).waitFor();
   await alex.screenshot({ path: `${shots}/5-settings.png`, fullPage: true });

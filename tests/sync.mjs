@@ -8,22 +8,26 @@ try {
   const names = ['A', 'B', 'C'];
   const tokens = {};
   for (const n of names) tokens[n] = await person(server, n);
+  let slowest = 0;
   const phone = (n, clock) => {
     const p = { drop: false };
     p.store = new Store(new MemoryStorage(), async body => {
-      const r = await call(server, 'sync', body, tokens[n]);
+      const t = Date.now(), r = await call(server, 'sync', body, tokens[n]);
+      slowest = Math.max(slowest, Date.now() - t);
       if (!r.ok) throw new Error(`${r.status} ${r.error}`);
       if (p.drop) { p.drop = false; throw new Error('signal lost'); }
       return r;
     }, clock);
     return p;
   };
-  const tick = () => new Promise(r => setTimeout(r, 40));
 
   // --- The written cases. Steps happen in order, 40 ms apart. ---
-  // The server's clock is real, so a phone's edits are aged by really waiting between steps.
+  // The server's clock is real, so a phone's edits are aged by really waiting between steps. The trip to the server adds
+  // to that age, so on a busy computer a case only counts if every trip was shorter than the wait; if not, wait longer.
   const { cases } = JSON.parse(readFileSync(`${root}/docs/merge-cases.json`, 'utf8'));
-  const runCase = async c => {
+  const runCase = async (c, wait = 40) => {
+    slowest = 0;
+    const tick = () => new Promise(r => setTimeout(r, wait));
     const wrong = { A: 0, B: 0, C: 0 };
     const phones = Object.fromEntries(names.map(n => [n, phone(n, () => Date.now() + wrong[n])]));
     const L = id(), X = id();
@@ -40,6 +44,7 @@ try {
       else if (s.undo) await st.edit([{ type: 'item', target: X, set: last[s.phone].back, undoes: last[s.phone].op.id }]);
     }
     for (let round = 0; round < 2; round++) for (const n of names) await phones[n].store.sync();
+    if (slowest >= wait && wait < 2000) return runCase(c, Math.max(wait, slowest) * 2);
     for (const n of names) {
       const v = phones[n].store.view().items.get(X);
       const got = v.deleted ? null : v;

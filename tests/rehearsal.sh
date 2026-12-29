@@ -121,8 +121,15 @@ ok '…and plenty were saved meanwhile' $(( $(count) > start + 20 )) "$(count)"
 same 'nobody was signed out' "$(post sync '{}' "$T" | field "['ok']")" True
 c=$(h $cf); bash /srv/inklists/current/deploy/caddy-site.sh remove >/tmp/o 2>&1 & p=$!; while [[ $(h $cf) == "$c" ]] && kill -0 $p 2>/dev/null; do :; done; kill -HUP $p; wait $p
 same 'a dropped connection during the website step is undone' "$? $(h $cf) $(curl -s -o /dev/null -w '%{http_code}' $site/)" "1 $c 200"
+# A full disk: first no room for the new file, then none for the copy to put back.
+cp -a /etc/caddy "$w/caddy"; mount -t tmpfs -o size=64k,mode=755 none /etc/caddy; cp -a "$w/caddy/." /etc/caddy/
+for room in 0 1; do
+    head -c 1M /dev/zero > /etc/caddy/fill 2>/dev/null; truncate -s -$((room*4096)) /etc/caddy/fill
+    no "a full disk stops the website step ($room)" 'No space left' bash /srv/inklists/current/deploy/caddy-site.sh remove; same '…with the Caddy file untouched' "$(h $cf) $(ls -A /etc/caddy | wc -l)" "$c $(($(ls -A "$w/caddy" | wc -l) + 1))"
+done
+umount /etc/caddy; same '…and the real one still in place' "$(h $cf)" "$c"
 mv $D/lists.sqlite $D/away; no 'an upgrade never starts empty lists over missing ones' 'are missing' bash "$go"; mv $D/away $D/lists.sqlite
-systemctl start inklists-nightly; N=$(count); echo "$N" > /root/count; echo "$go" > /root/go
+systemctl start inklists-nightly; N=$(count); echo "$N" > /root/count; echo "$w/slow/deploy/go-live.sh" > /root/go   # the release these lists now belong to
 
 # Family-size load: 8 open phones, each checking every 3 seconds, for 15 seconds.
 python3 - "$site" "$T" > "$w/load" <<'PY'
