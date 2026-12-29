@@ -53,7 +53,9 @@ reloads PHP, which can interrupt a page that another PHP site is making at that 
 
 **If an upgrade was cut off** (power, a lost machine), run `go-live.sh` from the same package again. It finds the lists and finishes.
 
-**An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing.
+**An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing. From 0.10,
+`sudo bash /srv/inklists/current/deploy/back-to-0.9.sh` goes back to 0.9 and keeps all lists, also what was added since. It only forgets who
+may invite.
 
 **After going back to a release from before lists could be private,** new lists made there are visible to everyone.
 
