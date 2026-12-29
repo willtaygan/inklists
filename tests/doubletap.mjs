@@ -18,7 +18,7 @@ try {
     await p.goto('/'); await p.getByLabel('Your name').fill('Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
     // Two quick taps at one place, or more, as a phone or a mouse sends them.
     const twice = async (what, gap = 90, taps = 2) => {
-      const b = await what.boundingBox(), x = b.x + Math.min(b.width / 2, 120), y = b.y + b.height / 2;
+      await what.scrollIntoViewIfNeeded(); const b = await what.boundingBox(), x = b.x + Math.min(b.width / 2, 120), y = b.y + b.height / 2;
       if (on === 'phone') { for (let i = 0; i < taps; i++) { await p.touchscreen.tap(x, y); await p.waitForTimeout(gap); } } else { await p.mouse.move(x, y); for (let clickCount = 1; clickCount <= taps; clickCount++) { await p.mouse.down({ clickCount }); await p.mouse.up({ clickCount }); await p.waitForTimeout(gap); } }
       await p.waitForTimeout(600);
     };
@@ -54,7 +54,7 @@ try {
     check(`${on}: three taps on List settings leave the menu open`, await p.locator('dialog').getByText('Archive list').isVisible() && await state(short) === 'Milk', await state(short));
     await button('Close').click(); await p.waitForTimeout(500);
     // The app looks for news every few seconds and draws again. A tap that is under way at that moment still counts.
-    const held = async words => { const b = await words.boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForResponse(/api.v1.sync/); await p.waitForTimeout(300); await p.mouse.up(); await p.waitForTimeout(600); };
+    const held = async words => { await words.scrollIntoViewIfNeeded(); const b = await words.boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForResponse(/api.v1.sync/); await p.waitForTimeout(300); await p.mouse.up(); await p.waitForTimeout(600); };
     await go(null, button(new RegExp(`^Long ${on}`))); await held(p.getByText(`Long ${on}`, { exact: true }));
     check(`${on}: a tap on a list opens it, also while the app looks for news`, await p.locator('h1').innerText() === `Long ${on}`, await p.locator('h1').innerText());
     await go(long, button('Show completed')); await held(button('Show completed')); check(`${on}: so does a tap on Show`, await button('Hide completed').isVisible());
