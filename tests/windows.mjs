@@ -38,8 +38,8 @@ try {
   const p = invite;
   await job('a slow Save that was left behind does not drop the question on another page', async () => {
     await p.goto(`/#/sharing/${one}`); await p.getByRole('radio', { name: /^Everyone/ }).check();
-    const free = await hold(p, 'lists/share'); await press(p, 'Save');
-    await press(p, 'Back to list'); await p.getByRole('heading', { name: 'One' }).waitFor(); must(asked.length === 1, `asked ${asked.length} times on leaving`);
+    const free = await hold(p, 'lists/share'); await press(p, 'Save'); await p.waitForTimeout(300);
+    await press(p, 'Back to list'); await p.getByRole('heading', { name: 'One' }).waitFor(); must(asked.length === 1 && asked[0].startsWith('Leave now? The change may already be saved.'), `asked on leaving: ${asked.join(' | ')}`);
     await p.evaluate(h => { location.hash = h; }, `#/sharing/${two}`); await p.getByRole('radio', { name: /^Everyone/ }).check();
     await free();
     await p.getByRole('heading', { name: 'Shared with' }).waitFor(); await press(p, 'Back to list'); await p.getByRole('heading', { name: 'Two' }).waitFor();
@@ -51,6 +51,16 @@ try {
     await p.evaluate(() => { location.hash = '#/'; }); await p.getByRole('button', { name: /^One/ }).waitFor();
     await free();
     must(await p.getByRole('button', { name: /^One/ }).isVisible(), 'the lists were covered');
+  });
+  await job('a try that got no answer: the invite says who is signed out, and leads to signing in', async () => {
+    await p.unroute('**/api/v1/invite/check'); await p.route('**/api/v1/invite/accept', r => r.abort());
+    await p.evaluate(h => { location.hash = h; }, `#invite=${inviteOf(admin(s.db, 'add-person', 'Eve'))}`); await p.getByText('You are signed in as Ann on this device.').waitFor();
+    for (const l of [/^New password/, 'The same password again']) await p.getByLabel(l).fill('Eve-password'); await press(p, 'Save and open my lists');
+    await p.getByText('Ann is signed out on this device.').waitFor(); await press(p, 'Sign in as Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByLabel('Your name').fill('Ann'); await press(p, 'Sign in'); await p.getByRole('button', { name: /^One/ }).waitFor();
+  });
+  await job('a name that cannot be invited stays in the box', async () => {
+    await press(p, 'Settings'); const box = p.getByLabel('Name of someone to invite'); await box.fill('Ben'); await press(p, 'Invite');
+    await p.getByText('Someone already has that name.').waitFor(); must(await box.inputValue() === 'Ben', 'the box was emptied');
   });
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await browser.close(); await s.stop(); }

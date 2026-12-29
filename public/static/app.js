@@ -137,7 +137,7 @@ async function enter(request) {
 let toastTimer;
 function say(message, undo) {
   clearTimeout(toastTimer);
-  toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; await undo(); } }, 'Undo')] : []));
+  toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; uncovered(); await undo(); } }, 'Undo')] : []));
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
 }
@@ -170,7 +170,7 @@ function paintLost() {
   const box = $('lost'), all = signedIn() ? store.lost() : [], now = JSON.stringify(all);
   if (now === painted) return; // nothing under a finger is replaced
   painted = now;
-  box.hidden = !all.length;
+  box.hidden = !all.length; uncovered();
   box.replaceChildren(...(all.length ? [h('h2', {}, 'Not saved'),
     h('p', {}, 'InkLists could not keep these changes. The list or item may be gone, or no longer shared with you. Add them again if you still need them.'),
     h('ul', {}, all.map(({ type, set, about }) => {
@@ -231,11 +231,23 @@ document.addEventListener('pointerup', e => {
 document.addEventListener('pointercancel', unpress); // it became a scroll
 addEventListener('blur', unpress);
 
+/** A double tap is one tap: the second must not land on what the first one opened, closed or uncovered. */
+let tapped = { at: -1000 }, changed = 0;
+const uncovered = () => { changed = performance.now(); };
+document.addEventListener('click', e => {
+  if (!e.detail) return; // from the keyboard
+  const was = tapped;
+  tapped = { at: performance.now(), x: e.clientX, y: e.clientY };
+  if (e.target.closest('.back')) return; // two steps back, in a hurry, are meant
+  if (changed >= was.at && tapped.at - was.at < 500 && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 30) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+
 /** Back first closes an open box, and asks before it drops a choice that was not saved. For that, those add a step
  *  of their own to the browser's history. When it is no longer needed, the next page takes its place or Back skips it. */
 let step = !!history.state?.step, unsavedChoice = false;
 const addStep = () => { if (!step) history.pushState({ step: true }, ''); step = true; };
-const mayLeave = () => !unsavedChoice || confirm('Leave without saving? Who sees this list stays as it was.');
+/** @type false, true, or 'sent' while nobody knows whether the server has it */
+const mayLeave = () => !unsavedChoice || confirm(unsavedChoice === 'sent' ? 'Leave now? The change may already be saved. The line under the list’s name shows who sees it.' : 'Leave without saving? Who sees this list stays as it was.');
 function open(to) {
   if (!mayLeave()) return;
   if (!step) { location.hash = to; return; }
@@ -255,7 +267,7 @@ addEventListener('popstate', () => {
 });
 
 function go() {
-  drawnFor = whose(); drawnAt = location.hash; unsavedChoice = false;
+  drawnFor = whose(); drawnAt = location.hash; unsavedChoice = false; uncovered();
   if (dialog.open) dialog.close();
   toast.hidden = true;
   scrollTo(0, 0);
@@ -335,11 +347,13 @@ async function welcome(invite) {
   const other = h('div', { class: 'hint' });
   let drawn;
   refresh = () => { // someone may sign in or out in another window
-    const me = user();
-    if (me === drawn) return;
-    drawn = me;
-    other.hidden = !me || me.toLowerCase() === name.toLowerCase();
-    other.replaceChildren(h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/'));
+    const me = user(), was = store.meta.me?.name, now = `${me} ${was}`;
+    if (now === drawn) return;
+    drawn = now;
+    other.hidden = !was || was.toLowerCase() === name.toLowerCase();
+    // A try that got no answer leaves nobody signed in: see enter().
+    other.replaceChildren(...(me ? [h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/')]
+      : [h('p', {}, `This invite is for ${name}. ${was} is signed out on this device.`), link(`Sign in as ${was}`, '#/')]));
   };
   refresh();
   show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
@@ -483,8 +497,8 @@ function listScreen(id) {
   fresh = null;
 }
 
-function ask(...parts) { addStep(); dialog.replaceChildren(...parts.filter(Boolean)); dialog.showModal(); }
-const close = () => dialog.close();
+function ask(...parts) { addStep(); dialog.replaceChildren(...parts.filter(Boolean)); dialog.showModal(); uncovered(); }
+const close = () => { dialog.close(); uncovered(); };
 dialog.addEventListener('click', e => { const box = dialog.querySelector('textarea'); if (e.target === dialog && box?.value === box?.defaultValue) close(); });
 function editBox(heading, value, max, save, ...others) {
   const box = h('textarea', { name: 'text', rows: 2, maxlength: max, 'aria-label': heading, enterkeyhint: 'done' }, value);
@@ -547,8 +561,12 @@ async function sharingScreen(id) {
   const f = form(async () => {
     const data = new FormData(f), choice = data.get('with');
     if (choice === 'chosen' && !data.getAll('person').length) throw new Error('Tick at least one person, or choose Just me.');
-    try { await api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }); await sync(); } catch (e) {
+    try {
+      unsavedChoice = 'sent'; addStep();
+      await api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }); await sync();
+    } catch (e) {
       if (e.status === 401) return signedOut(since);
+      if (e.status && f.isConnected) unsavedChoice = chosen() !== first; // it said no
       throw e;
     }
     if (!f.isConnected) return; // left meanwhile: another page may have a choice of its own
@@ -558,7 +576,7 @@ async function sharingScreen(id) {
     pick('radio', value, now.shared === value, title, h('small', { class: 'soft' }, about)))), names);
   const flip = () => { names.hidden = new FormData(f).get('with') !== 'chosen'; };
   const chosen = () => { const d = new FormData(f), w = d.get('with'); return [w, ...(w === 'chosen' ? d.getAll('person') : [])].join(); }, first = chosen();
-  f.addEventListener('change', () => { flip(); unsavedChoice = chosen() !== first; if (unsavedChoice) addStep(); });
+  f.addEventListener('change', () => { flip(); if (unsavedChoice !== 'sent') unsavedChoice = chosen() !== first; if (unsavedChoice) addStep(); });
   rest.replaceChildren(...[nobody, f].filter(Boolean));
   flip();
 }
@@ -579,7 +597,7 @@ function removedScreen(id) {
 async function settingsScreen(from) {
   const me = store.meta.me, error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
   const { since } = store.meta;
-  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { if (e.status === 401) return signedOut(since); error.textContent = e.message; error.scrollIntoView({ block: 'nearest' }); } };
+  const act = work => async () => { error.textContent = ''; try { await work(); return true; } catch (e) { if (e.status === 401) return signedOut(since); error.textContent = e.message; error.scrollIntoView({ block: 'nearest' }); } };
   const leave = act(async () => {
     await pump();
     if (!signedIn()) return;
@@ -617,7 +635,7 @@ async function settingsScreen(from) {
     drawn = true;
     rest.replaceChildren(...(people ? [h('h2', {}, 'People'), h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
-    addRow('Name of someone to invite', async name => { await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })(); }, 'Invite')] : []),
+    addRow('Name of someone to invite', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)] : []),
     h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,
       h('br'), h('small', { class: 'soft' }, d.this_device ? 'This device' : `Last used ${new Date(d.last_seen_at).toLocaleDateString()}`)),
     d.this_device ? null : h('button', { class: 'link', 'aria-label': `Sign out ${d.person}’s ${d.label}`, onclick: act(async () => {
