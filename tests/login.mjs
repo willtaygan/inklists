@@ -77,6 +77,16 @@ try {
   check('not once they joined a moment ago', late(lou.person.id, kid.person.id) === 'name_taken');
   await call(s, 'people/remove', { id: lou.person.id }, W);
   check('nor by someone who was removed a moment ago', late(hal.person.id, lou.person.id) === 'admin_only');
+  {
+    const names = async () => (await call(s, 'people', {}, W)).people.map(p => p.name);
+    const lateAdd = runPhp(`try { (new InkLists\\Auth(InkLists\\Db::open(getenv('DB'))))->addPerson('Nolink', by: ['id' => getenv('BY'), 'is_admin' => false, 'can_invite' => true]); echo 'made'; } catch (InkLists\\HttpError $e) { echo $e->error; }`, { DB: s.db, BY: lou.person.id });
+    check('and no name is left behind without a link', lateAdd === 'admin_only' && !(await names()).includes('Nolink'), lateAdd);
+    const old = await add('Olga', R);
+    runPhp(`$p = InkLists\\Db::open(getenv('DB')); InkLists\\Db::run($p, 'UPDATE invites SET expires_at = 1 WHERE person_id = ?', [getenv('WHO')]); (new InkLists\\Sync($p))->purge();`, { DB: s.db, WHO: old.person.id }); // the nightly clean-up, long after
+    check('an invite that expired long ago does not work', !await works(old.person.invite));
+    const fresh = await add('Olga', R); check('but whoever sent it can still send a new one', fresh.ok && fresh.person.id === old.person.id && await works(fresh.person.invite), fresh);
+    await call(s, 'people/remove', { id: old.person.id }, W);
+  }
   const jo = await add('Jo', W); await allow(jo.person.id, true);
   const J = (await call(s, 'invite/accept', { invite: jo.person.invite, password: 'jo-password', kind: 'app', device: 'J1' })).token;
   const spare = await add('Spare', J), joined = await add('Kim', J), K = (await call(s, 'invite/accept', { invite: joined.person.invite, password: 'kim-password', kind: 'app', device: 'K1' })).token;

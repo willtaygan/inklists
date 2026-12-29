@@ -55,7 +55,7 @@ reloads PHP, which can interrupt a page that another PHP site is making at that 
 
 **An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing. From 0.10,
 `sudo bash /srv/inklists/current/deploy/back-to-0.9.sh` goes back to 0.9 and keeps all lists, also what was added since. It only forgets who
-may invite.
+may invite and who sent which invite, so someone who lost a link sent before then needs a new one from an admin.
 
 **After going back to a release from before lists could be private,** new lists made there are visible to everyone.
 
