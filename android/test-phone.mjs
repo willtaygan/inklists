@@ -55,7 +55,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
   await adb('shell', 'pm', 'clear', APP);
   await signal(true);
   try {
-    await instrument('StorageTest', 9);
+    await instrument('StorageTest', 11);
     await step('step1_signInAddTickUndoClear');
     ok('server: Milk was cleared, Bread is ticked, the undone add is gone', await has('Milk', { done: true, deleted: true }) && await has('Bread', { done: true, deleted: false }) && await has('Mistake', { deleted: true }) && await has('Eggs', { done: false, deleted: false }));
     const list = (await items())[0].list;
@@ -83,6 +83,8 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     ok('server: the edit made before being signed out arrived', await has('Candles', { deleted: false }));
     await step('step7b_slowSaves');
     ok('server: what was saved slowly arrived once', await has('Slow one', { deleted: false }) && await has('Only once', { deleted: false }) && await has('And leave', { deleted: false }));
+    await step('step7c_notSaved');
+    await step('step7d_stillNotSavedAfterARestart');
     await step('step8_longListAndSettings');
     ok('server: the phone has no sign-in left', (await call(server, 'devices', {}, tokens.A)).devices.filter(d => d.person === 'A').length === 1);
     await step('step9_invite');

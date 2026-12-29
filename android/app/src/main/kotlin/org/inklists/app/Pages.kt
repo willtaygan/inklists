@@ -1,5 +1,6 @@
 package org.inklists.app
 
+import android.os.SystemClock
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -49,6 +50,15 @@ private fun Status(app: InkLists, view: View) {
     Notice(if (p.isEmpty()) "" else if (view.waiting > 0) "$p. ${changes(view.waiting)} will be sent later." else "$p. Showing what this phone last saw.", below = true)
 }
 
+/** What the server could not keep: this phone may hold the only copy, so it stays until the person has read it. */
+@Composable
+fun LostPage(app: InkLists, view: View) = Page("Not saved", changes = view.lost, buttons = { MainButton("OK") { app.read(view.refused) } }) {
+    Notice(app.notice)
+    Words("InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.")
+    HorizontalLine()
+    for (l in view.lost) Words(l, bold = true)
+}
+
 // ---- Signing in ----
 @Composable
 fun Welcome(app: InkLists, view: View) {
@@ -61,7 +71,21 @@ fun Welcome(app: InkLists, view: View) {
 @Composable
 private fun Unsent(view: View) {
     val me = view.meta.me
-    if (me != null && view.waiting > 0) Notice("${changes(view.waiting)} by ${me.name} not sent yet. Sign in as ${me.name} to send. If someone else signs in here, they are removed.")
+    if (me != null && view.unsaved > 0) Notice("${changes(view.unsaved)} by ${me.name} ${if (view.unsaved == 1) "is" else "are"} not saved yet. Sign in as ${me.name} to keep ${if (view.unsaved == 1) "it" else "them"}.")
+}
+/** Asks once before a sign-in that may be somebody else's drops this person's edits. */
+private class Agree {
+    private var to = ""; private var at = 0L
+    /** What to ask first, or null to go on. */
+    fun ask(view: View, name: String, server: String?): String? {
+        val me = view.meta.me
+        if (me == null || server == null || view.unsaved == 0 || (server == view.meta.server && tidy(name).equals(me.name, ignoreCase = true))) return null
+        val what = "If this is not ${me.name}, ${changes(view.unsaved)} by ${me.name} will be lost. Press again to go on."
+        val now = SystemClock.uptimeMillis()
+        if (what == to && now >= at + STRAY_MS) return null
+        if (what != to) { to = what; at = now }
+        return what
+    }
 }
 
 @Composable
@@ -72,9 +96,12 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
+    val agree = remember { Agree() }
     fun go() {
         if (busy) return
         if (name.isBlank() || password.isEmpty()) { error = Say("Type your name and password."); return }
+        val ask = agree.ask(view, name, try { serverAddress(address, BuildConfig.DEBUG) } catch (_: BadAddress) { null })
+        if (ask != null) { error = Say(ask); return }
         busy = true; error = Say(); app.notice = ""
         scope.launch { error = Say(app.signIn(address, name, password) ?: ""); busy = false }
     }
@@ -96,6 +123,7 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
     var found by remember { mutableStateOf<Pair<Invite, String>?>(null) }
     var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
+    val agree = remember { Agree() }
     fun back() { if (!busy) { error = Say(); if (again != null) again = null else if (found != null) { found = null; password = "" } else onBack() } }
     BackHandler { back() }
     fun go() {
@@ -104,6 +132,8 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
         if (invite != null && lengthOf(password) < 8) { error = Say("Use at least 8 characters."); return }
         if (invite != null && again == null) { error = Say(); again = ""; return }
         if (invite != null && again != password) { error = Say("The passwords are not the same."); return }
+        val ask = found?.let { agree.ask(view, it.second, it.first.server) }
+        if (ask != null) { error = Say(ask); return }
         busy = true; error = Say()
         scope.launch {
             if (invite != null) error = Say(app.acceptInvite(invite, password) ?: "")

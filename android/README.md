@@ -18,10 +18,19 @@ You need JDK 17 (`JAVA_HOME`), the Android SDK with platform 35 (`ANDROID_HOME`)
 
 Both tests start their own private server with an empty database. The second clears InkLists on the emulator and refuses to touch a real phone.
 
+## Put it on a Kompakt
+
+The Kompakt cannot install an app file (APK) by itself. Mudita's way, with a computer and a USB cable: open Mudita Center 3.1.0 or later, go to
+Manage Files > App installers, add the file, click it and accept the warning ([Mudita's steps](https://support.mudita.com/en/support/solutions/articles/77000595285-installing-third-party-apps-via-mudita-center)).
+Do the same for each new version. App stores that install on the phone itself, such as Obtainium, may be blocked. Nobody has tried InkLists on a real
+Kompakt yet: it is tested on an Android 12 emulator with the same screen size.
+
 ## Good to know
 
 - It checks for news when opened, when a list is opened, after an edit and on Refresh. A list left open does not change by itself, unless
   the last try failed: then it tries again when the signal returns.
+- What the server could not keep is shown on every page until you press OK, also after a restart.
+- It is always black on white, also when the phone is set to dark.
 - Nothing is sent while the app is closed. Unsent changes are kept and go the next time it is opened with a signal.
 - Inviting people and signing out other devices are done in the web app.
 - There is no release key yet, so only test builds. An app signed with one key cannot be updated by an app signed with another.

@@ -20,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.JsonPrimitive
 import org.inklists.core.*
 
 private const val RETRY_MS = 30_000L
@@ -118,13 +117,7 @@ class InkLists : Application() {
             if (e is CancellationException) throw e
             if (!mended()) problem = FULL
         } finally { refreshing = false }
-        if (heard.refused.isNotEmpty()) {
-            val n = heard.refused.size
-            val texts = heard.refused.mapNotNull { ((it.set["text"] ?: it.set["name"]) as? JsonPrimitive)?.content }
-            val words = texts.take(3).joinToString("") { " “${if (it.length > 40) it.take(39) + "…" else it}”" } + if (texts.size > 3) " and ${texts.size - 3} more" else ""
-            notice = (if (n == 1) "1 change was not kept: what it changed is gone from InkLists." else "$n changes were not kept: what they changed is gone from InkLists.") + words
-        }
-        if (heard.undoLeftOut) notice = "$notice $LEFT_ALONE".trim()
+        if (heard.undoLeftOut) notice = LEFT_ALONE
         if (store.view.value.meta.signedIn) for (id in seen) news[id] = Unit
         if (problem.isEmpty() || !visible) return
         if (signal) sync() // this try was on the old network
@@ -151,6 +144,8 @@ class InkLists : Application() {
         if (!store.undo(last.second)) notice = LEFT_ALONE
         undo = null
     }
+    /** The person has read what the server could not keep. */
+    fun read(refused: List<Kept>) = saving { store.forget(refused) }
     private fun saving(failed: () -> Unit = {}, work: suspend () -> Unit) {
         scope.launch {
             editing.withLock {
@@ -181,12 +176,12 @@ class InkLists : Application() {
         val who = store.view.value.meta.me?.name
         val lost = store.enter(server, safe.lock(r.token), r.person)
         undo = null; news.clear(); problem = ""
-        notice = if (lost == 0) "" else "${if (lost == 1) "1 change" else "$lost changes"} by $who, never sent, ${if (lost == 1) "was" else "were"} removed from this phone."
+        notice = if (lost == 0) "" else "${if (lost == 1) "1 change" else "$lost changes"} by $who, not saved yet, ${if (lost == 1) "was" else "were"} removed from this phone."
         sync()
     }
 
-    /** Send what can be sent. Returns how many edits are still unsent. */
-    suspend fun sendBeforeLeaving(): Int { if (store.view.value.waiting > 0) syncNow(); return store.view.value.waiting }
+    /** Send what can be sent. Returns how many edits signing out would still lose. */
+    suspend fun sendBeforeLeaving(): Int { if (store.view.value.waiting > 0) syncNow(); return store.view.value.unsaved }
     /** [anyway]: the person knows InkLists cannot be told now, and wants the lists off this phone all the same. */
     suspend fun signOut(losing: Int, anyway: Boolean): String? = trying {
         val meta = store.view.value.meta

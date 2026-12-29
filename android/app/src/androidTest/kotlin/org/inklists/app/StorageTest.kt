@@ -64,6 +64,22 @@ class StorageTest {
         s.add(listOf(edit(2))); assertEquals(1, s.read().waiting.size); s.close()
     }
 
+    @Test fun keepsRefusedEditsUntilTheyAreRead() = runBlocking {
+        fun refused(n: Int) = edit(n).copy(about = About("n$n", "Groceries"))
+        val s = SqliteStorage(context, name).apply { add(listOf(edit(1), edit(2))); commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, listOf(1, 2), meta, true, listOf(refused(1), refused(2))); close() }
+        assertEquals(listOf(refused(1), refused(2)), s.read().refused); s.wipe(meta, keepWaiting = true); s.forget(listOf("op-1")); assertEquals(listOf(refused(2)), s.read().refused)
+        s.tx { execSQL("INSERT INTO waiting (row) VALUES ('{half')") }; assertEquals("saved from a damaged file", listOf(refused(2)), s.read().refused)
+        s.wipe(meta, keepWaiting = false); assertTrue(s.read().refused.isEmpty()); s.close()
+    }
+
+    @Test fun opensTheFileOfVersion03() = runBlocking {
+        SqliteStorage(context, name).apply { add(listOf(edit(1))); commit(false, emptyList(), emptyList(), emptyList(), meta, false); tx { execSQL("DROP TABLE refused"); version = 1 }; close() }
+        val s = SqliteStorage(context, name); assertEquals(1, s.read().waiting.size); assertEquals(meta, s.read().meta); assertFalse(s.lost); s.close()
+        // … and mends one.
+        SqliteStorage(context, name).apply { tx { execSQL("DROP TABLE refused"); version = 1; execSQL("INSERT INTO items (id, row) VALUES ('x', '{half')") }; close() }
+        val m = SqliteStorage(context, name); assertEquals(1, m.read().waiting.size); assertFalse(m.lost); m.close()
+    }
+
     @Test fun savesTheEditsAroundOneThatCannotBeRead() = runBlocking {
         val s = SqliteStorage(context, name).apply { add(listOf(edit(1), edit(2), edit(3))); commit(false, emptyList(), emptyList(), emptyList(), meta, false) }
         s.tx { execSQL("UPDATE waiting SET row = '{half' WHERE id = 2") }

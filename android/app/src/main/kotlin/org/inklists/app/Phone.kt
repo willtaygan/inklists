@@ -33,7 +33,7 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
     @Volatile var lost = false
 
     // Android's own answer to a damaged file is to delete it, and the unsent edits with it. This one only takes note.
-    private val helper = object : SQLiteOpenHelper(context, name, null, 1, { damaged = true }) {
+    private val helper = object : SQLiteOpenHelper(context, name, null, 2, { damaged = true }) {
         // Whatever this phone's default is, wait until a save is really on the disk: the battery may die.
         init { setWriteAheadLoggingEnabled(false) }
         override fun onConfigure(db: SQLiteDatabase) { db.execSQL("PRAGMA synchronous = FULL") }
@@ -42,8 +42,9 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
             db.execSQL("CREATE TABLE items (id TEXT PRIMARY KEY, row TEXT NOT NULL)")
             db.execSQL("CREATE TABLE waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, row TEXT NOT NULL)")
             db.execSQL("CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)")
+            onUpgrade(db, 1, 2)
         }
-        override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = error("No newer version yet")
+        override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = db.execSQL("CREATE TABLE refused (id INTEGER PRIMARY KEY, row TEXT NOT NULL)")
     }
 
     internal suspend fun <T> tx(mending: Boolean = false, work: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
@@ -79,18 +80,21 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
             helper.close()
             if (!aside.exists()) { File("$file-journal").renameTo(File("$aside-journal")); check(file.renameTo(aside)) } else SQLiteDatabase.deleteDatabase(file)
         }
-        var meta = Meta(); val edits = mutableListOf<Pair<Long, Kept>>(); var whole = false; var skipped = false
+        var meta = Meta(); val edits = mutableListOf<Pair<Long, Kept>>(); val refused = mutableListOf<Pair<Long, Kept>>(); var whole = false; var skipped = false
         withContext(Dispatchers.IO) {
             try {
                 SQLiteDatabase.openDatabase(aside.path, null, SQLiteDatabase.OPEN_READWRITE, {}).use { db ->
                     db.all("meta", Meta.serializer()).firstOrNull()?.let { meta = it.second }
-                    db.rawQuery("SELECT id, row FROM waiting ORDER BY rowid", null).use { c -> while (c.moveToNext()) try { edits += c.getLong(0) to json.decodeFromString(Kept.serializer(), c.getString(1)) } catch (_: IllegalArgumentException) { skipped = true } }
+                    fun save(table: String, to: MutableList<Pair<Long, Kept>>) = db.rawQuery("SELECT id, row FROM $table ORDER BY rowid", null).use { c -> while (c.moveToNext()) try { to += c.getLong(0) to json.decodeFromString(Kept.serializer(), c.getString(1)) } catch (_: IllegalArgumentException) { skipped = true } }
+                    save("waiting", edits)
+                    if (db.version >= 2) save("refused", refused)
                     whole = !skipped && (meta.me != null || edits.isEmpty())
                 }
             } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
         }
         tx(mending = true) {
             for ((id, e) in edits) put("waiting", id, Kept.serializer(), e.noBase()) // the same numbers: a sync under way goes by them
+            for ((id, e) in refused) put("refused", id, Kept.serializer(), e)
             meta(meta.copy(epoch = "", cursor = 0))
         }
         if (!whole) lost = true
@@ -101,23 +105,25 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
 
     private suspend fun readAll() = tx {
         Saved(all("meta", Meta.serializer()).firstOrNull()?.second ?: Meta(), all("lists", ListRow.serializer()).map { it.second },
-            all("items", ItemRow.serializer()).map { it.second }, all("waiting", Kept.serializer()).map { Waiting(it.first, it.second) })
+            all("items", ItemRow.serializer()).map { it.second }, all("waiting", Kept.serializer()).map { Waiting(it.first, it.second) }, all("refused", Kept.serializer()).map { it.second })
     }
     override suspend fun add(edits: List<Kept>) = tx { edits.map { Waiting(put("waiting", null, Kept.serializer(), it), it) } }
-    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean): Unit = tx {
+    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept>): Unit = tx {
         if (reset) { delete("lists", null, null); delete("items", null, null) }
         for (l in lists) put("lists", l.id, ListRow.serializer(), l)
         for (i in items) put("items", i.id, ItemRow.serializer(), i)
         for (k in sent) delete("waiting", "id = $k", null)
         if (forgetBases) forgetBases()
+        for (e in refused) put("refused", null, Kept.serializer(), e)
         meta(meta)
     }
+    override suspend fun forget(refused: List<String>): Unit = tx { for ((id, e) in all("refused", Kept.serializer())) if (e.op.id in refused) delete("refused", "id = $id", null) }
     /** Signing in or out must not get stuck on a damaged file: mend it and do it again. */
     override suspend fun wipe(meta: Meta, keepWaiting: Boolean) =
         try { wipeOnce(meta, keepWaiting) } catch (e: SQLiteDatabaseCorruptException) { damaged = true; read(); wipeOnce(meta, keepWaiting) }
     private suspend fun wipeOnce(meta: Meta, keepWaiting: Boolean): Unit = tx {
         delete("lists", null, null); delete("items", null, null)
-        if (keepWaiting) forgetBases() else delete("waiting", null, null)
+        if (keepWaiting) forgetBases() else { delete("waiting", null, null); delete("refused", null, null) }
         meta(meta)
     }
     fun close() = helper.close()

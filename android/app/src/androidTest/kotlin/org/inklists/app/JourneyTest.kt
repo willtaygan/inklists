@@ -118,8 +118,9 @@ class JourneyTest {
     }
     @Test fun step6_offlineOnceMore() { see("Offline"); press("Groceries"); addItems("Candles"); see("1 change will be sent later") }
     @Test fun step7_signedOutByTheServer() {
-        see("You were signed out"); see("1 change by A not sent yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")
-        type("Server address", server); type("Your name", " a "); type("Password", "A-password"); press("Sign in") // capitals and spaces do not matter
+        see("You were signed out"); see("1 change by A is not saved yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")
+        type("Server address", server); type("Your name", "Zoe"); type("Password", "x"); press("Sign in"); see("If this is not A, 1 change by A will be lost") // asks before it drops anything
+        type("Your name", " a "); type("Password", "A-password"); press("Sign in") // capitals and spaces do not matter
         press("Groceries"); see("Candles"); sent(); press("Hide"); see("Show") // the choice outlived being signed out
     }
     /** Keep the phone's database busy, so that a save takes as long as [work]. Longer than about 2 s and the save fails. */
@@ -140,6 +141,15 @@ class JourneyTest {
         type("Item", "And leave"); settle(); slowly { now(hasText("Done")); phone.activityRule.scenario.recreate() }
         see("Options"); sent()
     }
+    /** What the server cannot keep is told on every page until it is read; a half-typed item waits behind it. */
+    private fun refused(text: String) { val app = phone.activity.application as InkLists
+        phone.runOnUiThread { app.edit(null, listOf(org.inklists.core.Change("item", org.inklists.core.newId(), mapOf("text" to kotlinx.serialization.json.JsonPrimitive(text)), create = true, list = "a-list-long-gone"))) } }
+    @Test fun step7c_notSaved() {
+        press("Groceries"); press("Add"); type("Item", "A draft"); refused("Lamp oil"); see("Not saved"); see("Lamp oil"); shot("22-not-saved")
+        press("OK"); gone("Not saved"); typed("A draft").assertExists()
+        refused("Rope"); see("Not saved"); see("Rope"); phone.onNodeWithText("Lamp oil").assertDoesNotExist()
+    }
+    @Test fun step7d_stillNotSavedAfterARestart() { see("Not saved"); see("Rope"); press("OK"); see("New list"); phone.onNodeWithText("Rope").assertDoesNotExist() }
     @Test fun step8_longListAndSettings() {
         press("Camping"); see("Item 1"); shot("10-long-list"); sameHeights()
         // A long item is whole in Edit, and its box stays above the keyboard, so what is typed is in sight.

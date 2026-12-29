@@ -109,6 +109,7 @@ private fun SignedIn(app: InkLists, view: View) {
     val kept = rememberSaveableStateHolder()
     val nav = remember { Nav(app, visits, kept::removeState) }
     val stray = strayBack()
+    if (view.lost.isNotEmpty()) return LostPage(app, view) // first, whatever page this is; Back leaves the app and it is still there
     BackHandler(nav.canGoBack) { if (!stray()) nav.back() }
     val id = nav.page.substringAfter('/')
     kept.SaveableStateProvider(nav.here) {

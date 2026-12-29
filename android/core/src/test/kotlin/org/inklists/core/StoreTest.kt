@@ -115,10 +115,27 @@ class StoreTest {
         store.sync(); assertEquals(listOf(1, 1), requests.map { it.ops.size }); assertEquals(undo.single().undoes, requests[1].ops.single().undoes)
     }
 
-    @Test fun `edits the server could not keep are reported`() = go {
-        store.edit(listOf(add("one"), add("two"), add("three")))
-        answer = { r -> reply().copy(results = r.ops.zip(listOf("applied", "gone", "rejected")) { o, s -> Result(o.id, s) }) }
-        val heard = Heard(); store.sync(heard = heard); assertEquals(listOf("two", "three"), heard.refused.map { (it.set.getValue("text") as JsonPrimitive).content })
+    @Test fun `what the server could not keep is told until it is read, also after a restart`() = runBlocking {
+        val disk = MemoryStorage(); var status = "applied"
+        fun open() = Store(disk) { _, r -> reply(items = emptyList()).copy(results = r.ops.map { Result(it.id, status) }) }
+        val s = open(); s.enter("https://x.example", "t", ann)
+        val list = Change("list", "list-0001", mapOf("name" to JsonPrimitive("Groceries")), create = true)
+        val milk = add("Milk"); val eggs = add("Eggs"); val tea = add("Tea"); s.edit(listOf(list, milk, eggs, tea))
+        fun set(c: Change, k: String, v: JsonPrimitive) = Change("item", c.target, mapOf(k to v))
+        s.edit(listOf(set(eggs, "done", JsonPrimitive(true)))); s.edit(listOf(set(tea, "deleted", JsonPrimitive(true))))
+        status = "gone"; s.sync()
+        val want = listOf("Groceries", "Milk (Groceries)", "Eggs (Groceries), completed") // removing the tea that is gone lost nothing
+        assertEquals(want, s.view.value.lost); assertEquals(0, s.view.value.waiting); assertEquals(3, s.view.value.unsaved)
+        val again = open(); again.load(); assertEquals(want, again.view.value.lost)
+        val read = again.view.value.refused; status = "rejected"; again.edit(listOf(add("Later"))); again.sync() // refused after the person pressed OK
+        again.forget(read); assertEquals(listOf("Later"), again.view.value.lost)
+        again.leave(0); assertEquals("not agreed to", listOf("Later"), again.view.value.lost)
+        assertEquals(0, again.enter("https://x.example", "t", ann)); assertEquals(1, again.view.value.lost.size)
+        assertEquals(1, again.enter("https://x.example", "t", bob)); assertEquals(emptyList<String>(), again.view.value.lost)
+    }
+
+    @Test fun `the names kept with an edit are not sent`() = go {
+        store.edit(listOf(add("Milk"))); store.sync(); assertFalse(json.encodeToString(SyncRequest.serializer(), requests.last()).contains("about"))
     }
 
     @Test fun `a person removed and added again keeps their unsent edits, and others are told what went`() = go {
