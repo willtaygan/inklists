@@ -1,0 +1,304 @@
+package org.inklists.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mudita.mmd.components.checkbox.TriStateCheckboxMMD
+import com.mudita.mmd.components.lazy.LazyColumnMMD
+import com.mudita.mmd.components.text.TextMMD
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import org.inklists.core.*
+
+private const val KEEP_REMOVED_MS = 30 * 86_400_000L
+private val NONE = PaddingValues(0.dp)
+
+private fun item(id: String, field: String, value: Boolean, onlyIfDone: Boolean = false) = Change("item", id, mapOf(field to JsonPrimitive(value)), onlyIfDone = onlyIfDone)
+private fun changes(n: Int) = if (n == 1) "1 change" else "$n changes"
+private val byAge = compareBy<ItemRow>({ it.createdAt }, { it.id })
+
+/** What is wrong with a name or an item, or null. The box may hold anything; only what the server accepts is saved. */
+private fun wrong(text: String, max: Int) = lengthOf(tidy(text)).let { if (it > max) "That is ${it - max} characters too long. The most is $max." else null }
+
+@Composable
+private fun Status(app: InkLists, view: View) {
+    val p = app.problem
+    Notice(app.notice)
+    Notice(if (p.isEmpty()) "" else if (view.waiting > 0) "$p. ${changes(view.waiting)} will be sent later." else "$p. Showing what this phone last saw.")
+}
+
+// ---- Signing in ----
+@Composable
+fun Welcome(app: InkLists, view: View) {
+    var useInvite by rememberSaveable { mutableStateOf(false) }
+    if (useInvite) InvitePage(app, view) { useInvite = false } else SignInPage(app, view) { app.notice = ""; useInvite = true }
+}
+
+/** Somebody else signing in here would remove this person's unsent edits, so say whose they are first. */
+@Composable
+private fun Unsent(view: View) {
+    val me = view.meta.me
+    if (me != null && view.waiting > 0) Notice("${changes(view.waiting)} by ${me.name} not sent yet. Sign in as ${me.name} to send. If someone else signs in here, they are removed.")
+}
+
+@Composable
+private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var address by rememberSaveable { mutableStateOf(view.meta.server.removePrefix("https://")) }
+    var name by rememberSaveable { mutableStateOf(view.meta.me?.name ?: "") }
+    var password by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun go() {
+        if (busy) return
+        if (name.isBlank() || password.isEmpty()) { error = "Type your name and password."; return }
+        busy = true; error = ""; app.notice = ""
+        scope.launch { error = app.signIn(address, name, password) ?: ""; busy = false }
+    }
+    Page("Sign in", buttons = { OtherButton("Use invite") { if (!busy) onInvite() }; MainButton(if (busy) "Signing in…" else "Sign in", ::go) }) {
+        Notice(app.notice); Notice(error); Unsent(view)
+        Box("Server address", address, { address = it }, type = KeyboardType.Uri)
+        Box("Your name", name, { name = it }, capitals = KeyboardCapitalization.Words)
+        Box("Password", password, { password = it }, secret = true, onDone = ::go)
+        Words("New here, or forgot your password? Ask the person who runs your InkLists for an invite link.")
+    }
+}
+
+@Composable
+private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var link by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<Pair<Invite, String>?>(null) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    BackHandler { if (!busy) { if (found != null) found = null else onBack() } }
+    fun go() {
+        if (busy) return
+        val invite = found?.first
+        if (invite != null && lengthOf(password) < 8) { error = "Use a password of at least 8 characters."; return }
+        busy = true; error = ""
+        scope.launch {
+            if (invite != null) error = app.acceptInvite(invite, password) ?: ""
+            else try { found = app.checkInvite(link) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "That did not work." }
+            busy = false
+        }
+    }
+    val f = found
+    Page(if (f == null) "Use an invite" else "Hello, ${f.second}", buttons = { OtherButton("Back") { if (!busy) { if (f != null) found = null else onBack() } }; MainButton(if (busy) "One moment…" else if (f == null) "Next" else "Save", ::go) }) {
+        Notice(error); Unsent(view)
+        if (f == null) {
+            Box("Invite link", link, { link = it }, focus = true, type = KeyboardType.Uri, onDone = ::go)
+            Words("Copy the whole link you were sent, then hold a finger in the box and choose Paste.")
+        } else {
+            Box("New password", password, { password = it }, focus = true, secret = true, onDone = ::go)
+            Words("At least 8 characters. You will use it with your name to sign in. Your other devices will be signed out.")
+        }
+    }
+}
+
+// ---- Lists ----
+@Composable
+fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
+    val left = remember(view) { view.items.values.filter { !it.done && !it.deleted }.groupingBy { it.list }.eachCount() }
+    val lists = remember(view) { view.lists.values.filter { it.archived == archived }.sortedWith(compareBy({ it.createdAt }, { it.id })) }
+    Page(if (archived) "Archived lists" else "Lists", onBack = if (archived) nav::back else null, action = if (archived) null else "Settings" to { nav.open("settings") }, scroll = false,
+        buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
+        Status(app, view)
+        if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else "No lists yet. Make your first one, like “Groceries”.")
+        LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
+            items(lists) { l -> BigRow(l.name, left[l.id]?.let { "$it left" } ?: "Nothing left") { nav.open("list/${l.id}") } }
+        }
+    }
+}
+
+@Composable
+fun NewListPage(app: InkLists, nav: Nav) = TypePage(app, nav, "New list", "Name of the list", "", MAX_LIST, "Make list") { name, failed ->
+    val id = newId()
+    app.edit(null, listOf(Change("list", id, mapOf("name" to JsonPrimitive(name)), create = true)), failed) { nav.replace("newlist", "list/$id") }
+}
+
+@Composable
+fun RenamePage(app: InkLists, view: View, nav: Nav, id: String) = TypePage(app, nav, "Rename list", "Name of the list", view.lists[id]?.name ?: "", MAX_LIST, "Save") { name, failed ->
+    app.edit(null, listOf(Change("list", id, mapOf("name" to JsonPrimitive(name)))), failed) { nav.backFrom("rename/$id"); nav.backFrom("options/$id") }
+}
+
+/** One box and a Save button. What was typed stays until the phone has really saved it; [save] calls its second argument if it could not. */
+@Composable
+private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, before: String, max: Int, button: String, other: Pair<String, () -> Unit>? = null, save: (String, () -> Unit) -> Unit) {
+    val start = rememberSaveable { before } // someone else may rename it while this page is open: Save without typing must not undo that
+    var text by rememberSaveable { mutableStateOf(before) }
+    var error by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    fun go() {
+        val t = tidy(text)
+        error = wrong(text, max) ?: ""
+        if (saving || error.isNotEmpty()) return
+        if (t.isEmpty() || t == start) return nav.back()
+        saving = true // so pressing twice makes one list
+        save(t) { saving = false }
+    }
+    Page(title, onBack = nav::back, buttons = { val o = other ?: ("Cancel" to nav::back); OtherButton(o.first, o.second); MainButton(button, ::go) }) {
+        Notice(app.notice); Notice(error)
+        Box(label, text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = ::go)
+    }
+}
+
+@Composable
+fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
+    val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Status(app, view); Words("This list is not on this phone.") }
+    val (ticked, open) = remember(view) { view.items.values.filter { it.list == id && !it.deleted }.sortedWith(byAge).partition { it.done } }
+    Page(list.name, onBack = nav::back, action = "Options" to { nav.open("options/$id") }, scroll = false, buttons = {
+        OtherButton(if (app.refreshing) "Wait…" else "Refresh", app::refresh)
+        // Keeps its place when there is nothing to undo, so the other two never move.
+        if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
+        MainButton("Add item") { nav.open("add/$id") }
+    }) {
+        Status(app, view)
+        if (list.archived) Notice("This list is archived.")
+        if (open.isEmpty() && ticked.isEmpty()) Words("Nothing on this list yet.")
+        LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
+            // No keys: with them, ticking the top row would scroll the list down after it.
+            items(open) { ItemLine(app, nav, it) }
+            if (ticked.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    TextMMD("Ticked", Modifier.padding(horizontal = SIDE, vertical = 12.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Press("Clear ticked") { app.edit(id, ticked.map { item(it.id, "deleted", true, onlyIfDone = true) }) }
+                }
+            }
+            items(ticked) { ItemLine(app, nav, it) }
+        }
+    }
+}
+
+@Composable
+private fun ItemLine(app: InkLists, nav: Nav, i: ItemRow) = Row(Modifier.fillMaxWidth().dashedBelow().height(IntrinsicSize.Min).heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.fillMaxHeight().widthIn(min = 54.dp).toggleable(i.done, role = Role.Checkbox) { app.edit(i.list, listOf(item(i.id, "done", it))) }
+        .semantics { contentDescription = i.text }.padding(start = SIDE - 2.dp), Alignment.CenterStart) { TriStateCheckboxMMD(ToggleableState(i.done), onClick = null) }
+    TextMMD(i.text, Modifier.weight(1f).clickable(onClickLabel = "Edit") { nav.open("item/${i.id}") }.padding(end = SIDE, top = 14.dp, bottom = 14.dp), fontSize = 18.sp,
+        textDecoration = if (i.done) TextDecoration.LineThrough else null, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    if (i.id in app.news) NewLabel()
+}
+
+@Composable
+fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var added by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    fun add(leave: Boolean) {
+        val t = tidy(text)
+        error = wrong(text, MAX_ITEM) ?: ""
+        if (saving || error.isNotEmpty()) return
+        if (t.isEmpty()) { if (leave) nav.back(); return }
+        val typed = text
+        saving = true
+        app.edit(listId, listOf(Change("item", newId(), mapOf("text" to JsonPrimitive(t)), create = true, list = listId)), failed = { saving = false }) {
+            saving = false; added = t
+            if (text == typed) text = "" // nothing typed since
+            if (leave) nav.backFrom("add/$listId")
+        }
+    }
+    Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::back, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
+        Notice(app.notice); Notice(error)
+        Box("Item", text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = { add(leave = false) })
+        if (added.isNotEmpty()) TextMMD("Added: $added", Modifier.padding(horizontal = SIDE, vertical = 4.dp), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun ItemPage(app: InkLists, view: View, nav: Nav, id: String) {
+    val i = view.items[id] ?: return Page("Edit item", onBack = nav::back) { Words("This item is not on this phone.") }
+    TypePage(app, nav, "Edit item", "Item", i.text, MAX_ITEM, "Save", other = "Remove" to { app.edit(i.list, listOf(item(id, "deleted", true))) { nav.backFrom("item/$id") } }) { text, failed ->
+        app.edit(i.list, listOf(Change("item", id, mapOf("text" to JsonPrimitive(text)))), failed) { nav.backFrom("item/$id") }
+    }
+}
+
+@Composable
+fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
+    val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Words("This list is not on this phone.") }
+    Page(list.name, onBack = nav::back) {
+        Notice(app.notice)
+        BigRow("Rename") { nav.open("rename/$id") }
+        BigRow("Removed items") { nav.open("removed/$id") }
+        BigRow(if (list.archived) "Bring back from archive" else "Archive") {
+            app.edit(null, listOf(Change("list", id, mapOf("archived" to JsonPrimitive(!list.archived)))), after = nav::home)
+        }
+    }
+}
+
+@Composable
+fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
+    val rows = remember(view) { val since = System.currentTimeMillis() - KEEP_REMOVED_MS; view.items.values.filter { it.list == id && it.deleted && (it.deletedAt ?: 0) > since }.sortedByDescending { it.deletedAt } }
+    Page("Removed items", onBack = nav::back, scroll = false) {
+        Status(app, view)
+        Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.")
+        LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
+            items(rows) { i ->
+                Row(Modifier.fillMaxWidth().dashedBelow().heightIn(min = 55.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextMMD(i.text, Modifier.weight(1f).padding(start = SIDE, top = 12.dp, bottom = 12.dp), fontSize = 18.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Press("Restore", "Restore ${i.text}") { app.edit(null, listOf(item(i.id, "deleted", false))) }
+                }
+            }
+        }
+    }
+}
+
+// ---- Settings ----
+@Composable
+fun SettingsPage(app: InkLists, view: View, nav: Nav) = Page("Settings", onBack = nav::back) {
+    Status(app, view)
+    Words("Signed in as ${view.meta.me?.name}.", bold = true)
+    Words(view.meta.server.substringAfter("://"))
+    HorizontalLine()
+    BigRow("Archived lists") { nav.open("archived") }
+    BigRow("Sign out of this phone") { nav.open("signout") }
+    Words("To invite people or see signed-in devices, open InkLists in a web browser.")
+    Words("Version ${BuildConfig.VERSION_NAME}")
+}
+
+@Composable
+private fun HorizontalLine() = Spacer(Modifier.fillMaxWidth().height(4.dp).dashedBelow())
+
+@Composable
+fun SignOutPage(app: InkLists, view: View, nav: Nav) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var losing by remember { mutableStateOf<Int?>(null) }
+    BackHandler(busy) {}
+    fun go() {
+        if (busy) return
+        busy = true; error = ""
+        scope.launch {
+            val agreed = losing
+            val unsent = app.sendBeforeLeaving()
+            if (unsent > (agreed ?: 0)) losing = unsent else error = app.signOut(unsent) ?: ""
+            busy = false
+        }
+    }
+    val n = losing
+    Page("Sign out", onBack = { if (!busy) nav.back() }, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (n != null) "Lose them" else "Sign out", ::go) }) {
+        Notice(error)
+        Words("The lists are taken off this phone. They stay on the server and on everyone's other devices.")
+        if (n != null) Words("${changes(n)} made on this phone could not be sent. Signing out now loses ${if (n == 1) "it" else "them"}.", bold = true)
+    }
+}

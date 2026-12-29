@@ -105,6 +105,14 @@ class StoreTest {
         assertTrue(store.undo(undo)); assertTrue(store.view.value.items.getValue(c.target).deleted)
     }
 
+    @Test fun `a double tap does not spoil undo`() = go {
+        val c = add("Milk"); store.edit(listOf(c))
+        val remove = listOf(Change("item", c.target, mapOf("deleted" to JsonPrimitive(true))))
+        val first = store.edit(remove); val second = store.edit(remove)
+        assertTrue(second.ops.isEmpty()); assertEquals(2, store.view.value.waiting)
+        assertTrue(store.undo(first.undo)); assertFalse(store.view.value.items.getValue(c.target).deleted)
+    }
+
     @Test fun `signing out keeps edits made after the person agreed to lose the others`() = go {
         store.edit(listOf(add("one"))); store.edit(listOf(add("late")))
         store.leave(1); assertEquals(2, store.view.value.waiting); assertFalse(store.view.value.meta.signedIn)

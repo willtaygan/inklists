@@ -1,0 +1,99 @@
+package org.inklists.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.os.SystemClock
+import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import org.inklists.core.*
+
+/** The phone's own database. Each method is one transaction: it happens completely or not at all. */
+class SqliteStorage(context: Context, name: String? = "inklists.db") : Storage {
+    private val helper = object : SQLiteOpenHelper(context, name, null, 1) {
+        // Android's default may lose the last saves when the battery dies. This waits until they are really on the disk.
+        init { setWriteAheadLoggingEnabled(false) }
+        override fun onConfigure(db: SQLiteDatabase) { db.execSQL("PRAGMA synchronous = FULL") }
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE lists (id TEXT PRIMARY KEY, row TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE items (id TEXT PRIMARY KEY, row TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE waiting (id INTEGER PRIMARY KEY AUTOINCREMENT, row TEXT NOT NULL)")
+            db.execSQL("CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK (id = 1), row TEXT NOT NULL)")
+        }
+        override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = error("No newer version yet")
+    }
+
+    private suspend fun <T> tx(work: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try { db.work().also { db.setTransactionSuccessful() } } finally { db.endTransaction() }
+    }
+    private fun <T> SQLiteDatabase.all(table: String, kind: KSerializer<T>): List<Pair<Long, T>> =
+        rawQuery("SELECT rowid, row FROM $table ORDER BY rowid", null).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to json.decodeFromString(kind, c.getString(1))) } }
+    private fun <T> SQLiteDatabase.put(table: String, id: Any?, kind: KSerializer<T>, row: T): Long =
+        insertWithOnConflict(table, null, ContentValues().apply {
+            when (id) { is String -> put("id", id); is Long -> put("id", id) }
+            put("row", json.encodeToString(kind, row))
+        }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
+    private fun SQLiteDatabase.meta(meta: Meta) = put("meta", 1L, Meta.serializer(), meta)
+    private fun SQLiteDatabase.forgetBases() { for ((key, e) in all("waiting", Kept.serializer())) put("waiting", key, Kept.serializer(), e.noBase()) }
+
+    override suspend fun read() = tx {
+        Saved(all("meta", Meta.serializer()).firstOrNull()?.second ?: Meta(), all("lists", ListRow.serializer()).map { it.second },
+            all("items", ItemRow.serializer()).map { it.second }, all("waiting", Kept.serializer()).map { Waiting(it.first, it.second) })
+    }
+    override suspend fun add(edits: List<Kept>) = tx { edits.map { Waiting(put("waiting", null, Kept.serializer(), it), it) } }
+    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean): Unit = tx {
+        if (reset) { delete("lists", null, null); delete("items", null, null) }
+        for (l in lists) put("lists", l.id, ListRow.serializer(), l)
+        for (i in items) put("items", i.id, ItemRow.serializer(), i)
+        for (k in sent) delete("waiting", "id = $k", null)
+        if (forgetBases) forgetBases()
+        meta(meta)
+    }
+    override suspend fun wipe(meta: Meta, keepWaiting: Boolean): Unit = tx {
+        delete("lists", null, null); delete("items", null, null)
+        if (keepWaiting) forgetBases() else delete("waiting", null, null)
+        meta(meta)
+    }
+    fun close() = helper.close()
+}
+
+/** Locks the sign-in token with a key that never leaves the phone's secure hardware (Android Keystore). */
+class Safe(private val alias: String = "inklists") {
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(alias, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+        }.generateKey()
+    }
+    fun forget() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(alias)
+    fun lock(plain: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return Base64.encodeToString(c.iv + c.doFinal(plain.encodeToByteArray()), Base64.NO_WRAP)
+    }
+    /** Throws when the key is gone or the text was changed. */
+    fun open(locked: String): String {
+        val b = Base64.decode(locked, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, b, 0, 12)) }
+        return c.doFinal(b, 12, b.size - 12).decodeToString()
+    }
+}
+
+fun phoneClock(context: Context): () -> Moment {
+    val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    return { Moment(System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot) }
+}

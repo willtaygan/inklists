@@ -108,14 +108,24 @@ class Store(
         shown.value = View(s.meta, lists, items, s.waiting.size)
     }
 
-    /** Save an edit on the phone. It is safe once this returns, with or without a signal. */
+    /**
+     * Save an edit on the phone. It is safe once this returns, with or without a signal. What already looks that way is left
+     * out: a second tap before the screen has changed must not become the edit that Undo takes back.
+     */
     suspend fun edit(changes: List<Change>): Edited = copy.withLock {
         val before = shown.value
         val at = clock()
-        val ops = changes.map { Op(newId(), it.type, it.target, it.set.mapValues { (k, v) -> checked(k, v) }, at.wall, saved.meta.cursor, it.create, it.list, it.onlyIfDone, it.undoes) }
+        val ops = changes.filter { it.create || !alreadySo(it, before) }.map { Op(newId(), it.type, it.target, it.set.mapValues { (k, v) -> checked(k, v) }, at.wall, saved.meta.cursor, it.create, it.list, it.onlyIfDone, it.undoes) }
+        if (ops.isEmpty()) return@withLock Edited(ops, emptyList())
         val rows = storage.add(ops.map { Kept(it, at.up, at.boot) })
         take(Saved(saved.meta, saved.lists, saved.items, saved.waiting + rows))
         Edited(ops, ops.mapNotNull { opposite(it, before) })
+    }
+
+    private fun alreadySo(c: Change, v: View): Boolean {
+        val now = if (c.type == "item") v.items[c.target]?.let { mapOf("text" to JsonPrimitive(it.text), "done" to JsonPrimitive(it.done), "deleted" to JsonPrimitive(it.deleted)) }
+            else v.lists[c.target]?.let { mapOf("name" to JsonPrimitive(it.name), "archived" to JsonPrimitive(it.archived)) }
+        return now != null && c.set.all { (k, value) -> now[k] == value }
     }
 
     private fun checked(field: String, value: JsonElement): JsonElement {

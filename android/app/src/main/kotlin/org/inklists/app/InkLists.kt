@@ -1,0 +1,165 @@
+package org.inklists.app
+
+import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.security.GeneralSecurityException
+import java.security.ProviderException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.inklists.core.*
+
+private const val RETRY_MS = 30_000L
+
+/** One per app: the store, when to sync, and what Undo and New mean right now. Everything here runs on the main thread. */
+class InkLists : Application() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val safe = Safe()
+    private val api = Api(if (Build.MANUFACTURER.contains("mudita", true)) "Mudita Kompakt" else "${Build.MANUFACTURER} ${Build.MODEL}".take(60))
+    lateinit var store: Store private set
+
+    /** null until the lists are read from the phone, then whether that worked. */
+    var ready by mutableStateOf<Boolean?>(null); private set
+    /** Why the last sync failed, in a few words, or nothing. */
+    var problem by mutableStateOf(""); private set
+    /** True while the person is waiting for the Refresh button. */
+    var refreshing by mutableStateOf(false); private set
+    /** Something to tell the person, until they do the next thing. */
+    var notice by mutableStateOf("")
+    /** Items other people changed, not looked at yet. */
+    val news = mutableStateMapOf<String, Unit>()
+    /** The last thing done here, if it can be undone, and in which list. */
+    var undo by mutableStateOf<Pair<String, List<Change>>?>(null); private set
+
+    private val wanted = Channel<Unit>(Channel.CONFLATED)
+    private val editing = Mutex()
+    private var visible = false
+    private var retry: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        store = Store(SqliteStorage(this), phoneClock(this)) { meta, request -> api.sync(meta.server, token(meta), request) }
+        open()
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { scope.launch { if (visible && problem.isNotEmpty()) sync() } }
+        })
+    }
+
+    private fun open() {
+        ready = null
+        scope.launch {
+            ready = try { store.load(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
+            if (ready == true) for (x in wanted) syncNow()
+        }
+    }
+
+    private fun token(meta: Meta): String = try { safe.open(meta.token!!) } catch (e: GeneralSecurityException) { throw KeyLost() } catch (e: IllegalArgumentException) { throw KeyLost() }
+    private class KeyLost : Exception()
+
+    // ---- Keeping in step: on opening, after an edit, and on Refresh. Never on a timer, except to send what could not be sent. ----
+    fun sync() { wanted.trySend(Unit) }
+    fun refresh() { refreshing = true; notice = ""; sync() }
+    fun shown() { visible = true; if (ready == false) open(); sync() }
+    fun hidden() { visible = false; retry?.cancel() }
+
+    private suspend fun syncNow() {
+        retry?.cancel()
+        if (!store.view.value.meta.signedIn) { refreshing = false; return }
+        val seen = mutableSetOf<String>()
+        try {
+            store.sync(seen)
+            problem = ""
+        } catch (e: Refused) {
+            if (e.signedOut) forgetSession("You were signed out of InkLists.") else problem = if (e.status == 0) "Offline" else "InkLists is not answering"
+        } catch (_: KeyLost) {
+            forgetSession("This phone can no longer open its sign-in. Please sign in again.")
+            try { store.forgetToken() } catch (e: Exception) { if (e is CancellationException) throw e; problem = FULL }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            problem = FULL
+        } finally { refreshing = false }
+        if (store.view.value.meta.signedIn) for (id in seen) news[id] = Unit
+        if (problem.isNotEmpty() && visible && store.view.value.waiting > 0) retry = scope.launch { delay(RETRY_MS); sync() }
+    }
+
+    private fun forgetSession(why: String) { undo = null; news.clear(); problem = ""; notice = why }
+
+    // ---- Edits and Undo ----
+    /** Save edits, then send them. Undo offers to take back the last ones in [list]; changes that cannot be undone end it. */
+    fun edit(list: String?, changes: List<Change>, failed: () -> Unit = {}, after: () -> Unit = {}) = saving(failed) {
+        val done = store.edit(changes)
+        if (done.ops.isNotEmpty()) undo = if (list != null && done.undo.isNotEmpty()) list to done.undo else null
+        after()
+    }
+    fun undoLast() = saving {
+        val last = undo ?: return@saving // a double tap undoes one thing: the second finds nothing
+        if (!store.undo(last.second)) notice = "Someone else has changed that since, so it was left alone."
+        undo = null
+    }
+    private fun saving(failed: () -> Unit = {}, work: suspend () -> Unit) {
+        scope.launch {
+            editing.withLock {
+                notice = ""
+                try { work(); sync() } catch (e: Exception) { if (e is CancellationException) throw e; notice = NOT_SAVED; failed() }
+            }
+        }
+    }
+
+    /** The person has seen this list: its New labels are done. */
+    fun looked(list: String) { for ((id, i) in store.view.value.items) if (i.list == list) news.remove(id) }
+
+    // ---- Signing in and out. Each returns what to tell the person, or null when it worked. ----
+    suspend fun signIn(address: String, name: String, password: String): String? = entering {
+        val server = serverAddress(address, BuildConfig.DEBUG)
+        server to api.login(server, name.trim(), password)
+    }
+    suspend fun checkInvite(link: String): Pair<Invite, String> { val i = inviteLink(link, BuildConfig.DEBUG); return i to api.checkInvite(i) }
+    suspend fun acceptInvite(invite: Invite, password: String): String? = entering {
+        try { invite.server to api.acceptInvite(invite, password) } catch (e: Refused) {
+            throw if (e.error == "invite_expired") Refused(e.status, e.error, "${e.message} If you have just chosen a password, sign in with it.") else e
+        }
+    }
+    private suspend fun entering(call: suspend () -> Pair<String, SignedIn>): String? = trying {
+        // Tried before an invite is used up for nothing. A damaged key would block signing in for good, so make a new one.
+        try { safe.open(safe.lock("test")) } catch (_: Exception) { safe.forget(); safe.open(safe.lock("test")) }
+        val (server, r) = call()
+        store.enter(server, safe.lock(r.token), r.person)
+        undo = null; news.clear(); problem = ""; notice = ""
+        sync()
+    }
+
+    /** Send what can be sent. Returns how many edits are still unsent. */
+    suspend fun sendBeforeLeaving(): Int { if (store.view.value.waiting > 0) syncNow(); return store.view.value.waiting }
+    suspend fun signOut(losing: Int): String? = trying {
+        val meta = store.view.value.meta
+        if (meta.signedIn) {
+            try { api.logout(meta.server, token(meta)) } catch (e: Refused) { if (!e.signedOut) throw e } catch (_: KeyLost) {}
+        }
+        store.leave(losing)
+        forgetSession("")
+    }
+
+    private suspend fun trying(work: suspend () -> Unit): String? = try { work(); null }
+        catch (e: BadAddress) { e.message } catch (e: Refused) { e.message }
+        catch (e: GeneralSecurityException) { UNSAFE } catch (e: ProviderException) { UNSAFE }
+        catch (e: Exception) { if (e is CancellationException) throw e; NOT_SAVED }
+
+    private companion object {
+        const val UNSAFE = "This phone's secure storage is not working. Restart the phone and try again."
+        const val FULL = "This phone could not save the lists"
+        const val NOT_SAVED = "This phone could not save that. Free some space and try again."
+    }
+}

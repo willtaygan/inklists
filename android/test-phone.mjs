@@ -1,0 +1,85 @@
+// Drives the real app on an emulator, step by step (see JourneyTest.kt), against the private server test.mjs started.
+// It clears the InkLists app on that emulator, so it refuses to run on a real phone.
+import { execFile } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { call, id } from '../tests/lib.mjs';
+
+const APP = 'org.inklists.app';
+export async function phone({ server, tokens, invite, run, gradle, here, device }) {
+  const sdk = process.env.ANDROID_HOME;
+  if (!sdk) { console.log('Set ANDROID_HOME to the Android SDK folder.'); return 1; }
+  const out = (...a) => promisify(execFile)(join(sdk, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb'), [...(device ? ['-s', device] : []), ...a], { encoding: 'buffer', maxBuffer: 1e8 }).then(r => r.stdout);
+  const adb = async (...a) => (await out(...a)).toString();
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  if ((await adb('shell', 'getprop', 'ro.kernel.qemu')).trim() !== '1') { console.log('This is a real phone. These tests only run on an emulator.'); return 1; }
+  if (await run(gradle, [':app:assembleDebug', ':app:assembleDebugAndroidTest', '--console=plain', '-q'])) return 1;
+
+  const signal = async on => {
+    for (const s of ['wifi', 'data']) await adb('shell', 'svc', s, on ? 'enable' : 'disable');
+    for (let i = 0; ; i++) {
+      const up = await adb('shell', 'ping -c1 -W1 10.0.2.2').then(() => true, () => false);
+      if (up === on) return;
+      if (i > 60) throw new Error(`the emulator's signal did not go ${on ? 'on' : 'off'}`);
+      await wait(500);
+    }
+  };
+  const failed = [];
+  const ok = (what, good) => { console.log(`${good ? 'ok   ' : 'FAIL '} ${what}`); if (!good) failed.push(what); return good; };
+  const instrument = async (what, tests) => {
+    await adb('shell', 'am', 'force-stop', APP); // every step starts the app afresh
+    const r = await adb('shell', 'am', 'instrument', '-w', '-e', 'class', `${APP}.${what}`, '-e', 'server', `http://10.0.2.2:${server.port}`, '-e', 'invite', invite, `${APP}.test/androidx.test.runner.AndroidJUnitRunner`);
+    if (!ok(what, r.includes(`OK (${tests} test`))) { console.log(r.slice(0, 3000)); throw new Error('stopped at the first failed step'); }
+  };
+  const step = name => instrument(`JourneyTest#${name}`, 1);
+
+  // The other people, and what the server holds.
+  const send = async ops => { const r = await call(server, 'sync', { epoch: '', cursor: 0, now: Date.now(), ops: ops.map(o => ({ id: id(), type: 'item', made_at: Date.now(), base: 0, ...o })) }, tokens.B); if (!r.ok) throw new Error(r.error); return r; };
+  const items = async () => { const r = await send([]); const g = r.lists.find(l => l.name === 'Groceries').id; return r.items.filter(i => i.list === g); };
+  const has = async (text, want) => { const i = (await items()).filter(x => x.text === text); return i.length === 1 && Object.entries(want).every(([k, v]) => i[0][k] === v); };
+  const add = async (list, ...texts) => { let n = Date.now(); await send(texts.map(text => ({ target: id(), create: true, list, set: { text }, made_at: n++ }))); };
+
+  await Promise.all([adb('install', '-r', '-t', join(here, 'app/build/outputs/apk/debug/app-debug.apk')), adb('install', '-r', '-t', join(here, 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'))]);
+  await adb('shell', 'pm', 'clear', APP);
+  await signal(true);
+  try {
+    await instrument('StorageTest', 4);
+    await step('step1_signInAddTickUndoClear');
+    ok('server: Milk was cleared, Bread is ticked, the undone add is gone', await has('Milk', { done: true, deleted: true }) && await has('Bread', { done: true, deleted: false }) && await has('Mistake', { deleted: true }) && await has('Eggs', { done: false, deleted: false }));
+    const list = (await items())[0].list;
+    await add(list, 'Oat bran');
+    const more = ['Hardware store', 'Camping', 'Library books'].map(name => ({ type: 'list', target: id(), create: true, set: { name } }));
+    await send(more); await add(more[1].target, ...Array.from({ length: 24 }, (_, n) => n === 2 ? 'A long one: tent pegs, the spare guy ropes and the big mallet from the shed' : `Item ${n + 1}`));
+    await step('step2_newLabels');
+    ok('server: Milk was restored', await has('Milk', { deleted: false }));
+    await signal(false);
+    await step('step3_offlineEdits');
+    await step('step4_stillThereAfterARestart');
+    ok('server: has not heard of the offline edits', !await has('Batteries', {}) && await has('Eggs', { done: false }));
+    await add(list, 'Coffee');
+    await adb('shell', 'run-as', APP, 'rm', '-f', 'files/ready');
+    const five = step('step5_sentWhenTheSignalReturns');
+    const back = (async () => { for (let i = 0; i < 80; i++) { if (await adb('shell', 'run-as', APP, 'ls', 'files/ready').then(s => /ready$/m.test(s) && !/No such/.test(s), () => false)) return signal(true); await wait(300); } })();
+    await Promise.all([five, back]);
+    ok('server: the offline edits arrived once', await has('Batteries', { deleted: false }) && await has('Eggs', { done: true }));
+    await signal(false);
+    await step('step6_offlineOnceMore');
+    const devices = (await call(server, 'devices', {}, tokens.A)).devices.filter(d => d.person === 'A' && !d.this_device);
+    for (const d of devices) await call(server, 'devices/sign-out', { id: d.id }, tokens.A);
+    await signal(true);
+    await step('step7_signedOutByTheServer');
+    ok('server: the edit made before being signed out arrived', await has('Candles', { deleted: false }));
+    await step('step8_longListAndSettings');
+    ok('server: the phone has no sign-in left', (await call(server, 'devices', {}, tokens.A)).devices.filter(d => d.person === 'A').length === 1);
+    await step('step9_invite');
+  } catch (e) { ok(e.message, false); } finally {
+    await signal(true).catch(() => {});
+    const shots = join(here, 'build', 'screens'); mkdirSync(shots, { recursive: true });
+    const names = (await adb('shell', 'run-as', APP, 'ls', 'files').catch(() => '')).match(/[\w-]+\.png/g) ?? [];
+    await Promise.all(names.map(async n => writeFileSync(join(shots, n), await out('exec-out', 'run-as', APP, 'cat', `files/${n}`))));
+    console.log(`${names.length} screenshots in android/build/screens`);
+  }
+  console.log(failed.length ? `phone: ${failed.length} FAILED` : 'phone: all passed');
+  return failed.length ? 1 : 0;
+}

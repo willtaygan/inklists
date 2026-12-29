@@ -1,0 +1,104 @@
+package org.inklists.app
+
+import android.graphics.Bitmap
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * One person's use of the app, in steps. android/test-phone.mjs runs each step in a fresh start of the app, in order,
+ * and in between plays the other people, switches the phone's signal off and on, and checks what reached the server.
+ */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class JourneyTest {
+    @get:Rule val phone = createAndroidComposeRule<MainActivity>()
+    private val args = InstrumentationRegistry.getArguments()
+    private val server get() = args.getString("server")!!
+
+    private fun see(text: String) = phone.waitUntilAtLeastOneExists(hasText(text, substring = true), 20_000)
+    private fun gone(text: String) = phone.waitUntilDoesNotExist(hasText(text, substring = true), 20_000)
+    private fun press(text: String) {
+        val button = hasText(text) and hasClickAction()
+        try { phone.waitUntilAtLeastOneExists(button, 20_000); phone.onNode(button).performClick() } catch (e: Throwable) {
+            throw AssertionError("No $text. On screen: " + phone.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().map { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text) }, e)
+        }
+    }
+    private fun type(box: String, text: String) { phone.onNode(hasContentDescription(box) and hasSetTextAction()).performTextReplacement(text) }
+    private fun box(item: String) = phone.onNode(isToggleable() and hasContentDescription(item))
+    private fun tick(item: String) = box(item).performClick()
+    private fun ticked(item: String, on: Boolean) = phone.waitUntil(20_000) { phone.onAllNodes(isToggleable() and hasContentDescription(item) and (if (on) isOn() else isOff())).fetchSemanticsNodes().size == 1 }
+    private fun back() = phone.onNodeWithContentDescription("Back").performClick()
+    private fun sent() = phone.waitUntil(20_000) { (phone.activity.application as InkLists).store.view.value.waiting == 0 }
+    private fun waiting() = (phone.activity.application as InkLists).store.view.value.waiting
+    private fun shot(name: String) {
+        phone.waitForIdle(); Thread.sleep(900) // the keyboard is another program
+        val f = File(phone.activity.filesDir, "$name.png")
+        f.outputStream().use { InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun signIn(password: String) { type("Server address", server); type("Your name", "A"); type("Password", password); press("Sign in") }
+    private fun addItems(vararg items: String) { press("Add item"); for (i in items) { type("Item", i); press("Add"); see("Added: $i") }; press("Done"); see("Options") }
+
+    @Test fun step1_signInAddTickUndoClear() {
+        see("Server address"); shot("01-sign-in")
+        type("Server address", "http://lists.example.com"); type("Your name", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
+        signIn("wrong"); see("do not match")
+        signIn("A-password"); see("No lists yet")
+        press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
+        press("Add item"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); see("Options")
+        see("Bread")
+        tick("Milk"); ticked("Milk", true); press("Undo"); ticked("Milk", false); phone.onNodeWithText("Undo").assertDoesNotExist()
+        tick("Milk"); ticked("Milk", true); press("Clear ticked"); gone("Milk")
+        press("Undo"); ticked("Milk", true); sent()
+        press("Clear ticked"); gone("Milk"); sent()
+        tick("Eggs"); ticked("Eggs", true); box("Bread").assertIsDisplayed(); press("Undo"); ticked("Eggs", false); sent()
+        addItems("Mistake"); see("Mistake"); press("Undo"); gone("Mistake"); sent()
+        tick("Bread"); ticked("Bread", true); sent()
+    }
+
+    @Test fun step2_newLabels() {
+        press("Groceries"); see("Oat bran"); see("New"); shot("02-list")
+        press("Oat bran"); see("Edit item"); shot("04-edit"); back(); see("New")
+        back(); see("New list"); press("Groceries"); see("Oat bran"); phone.onNodeWithText("New").assertDoesNotExist()
+        press("Options"); shot("05-options"); press("Removed items"); see("Milk"); shot("06-removed"); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Nothing was removed", or = "Mistake")
+        back(); back(); see("Milk"); sent()
+        back(); shot("07-lists")
+    }
+    private fun see(a: String, or: String) = phone.waitUntil(20_000) { listOf(a, or).any { phone.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() } }
+
+    @Test fun step3_offlineEdits() {
+        see("Offline"); press("Groceries"); addItems("Batteries"); see("1 change will be sent later")
+        tick("Eggs"); ticked("Eggs", true); see("2 changes will be sent later"); shot("08-offline")
+    }
+    @Test fun step4_stillThereAfterARestart() {
+        see("Offline. 2 changes will be sent later"); press("Groceries"); see("Batteries"); ticked("Eggs", true); assertEquals(2, waiting())
+    }
+    /** The app is open and showing Offline when the signal returns: nobody presses anything. */
+    @Test fun step5_sentWhenTheSignalReturns() {
+        see("Offline"); press("Groceries")
+        File(phone.activity.filesDir, "ready").writeText("1")
+        phone.waitUntil(60_000) { waiting() == 0 }; gone("Offline"); see("Batteries"); see("Coffee")
+    }
+    @Test fun step6_offlineOnceMore() { see("Offline"); press("Groceries"); addItems("Candles"); see("1 change will be sent later") }
+    @Test fun step7_signedOutByTheServer() {
+        see("You were signed out"); see("1 change by A not sent yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")
+        signIn("A-password"); press("Groceries"); see("Candles"); sent()
+    }
+    @Test fun step8_longListAndSettings() {
+        press("Camping"); see("Item 1"); shot("10-long-list")
+        phone.onNodeWithText("Item 1").performTouchInput { swipeUp(startY = 200f, endY = -200f) }; phone.waitForIdle(); shot("11-scrolled")
+        back(); press("Settings"); shot("12-settings"); press("Sign out of this phone"); shot("13-sign-out"); press("Sign out"); see("Server address")
+        phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting())
+    }
+    @Test fun step9_invite() {
+        press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee")
+        type("New password", "short"); press("Save"); see("at least 8 characters."); type("New password", "Dee-password"); shot("14-invite"); press("Save"); see("Groceries")
+    }
+}
