@@ -195,6 +195,8 @@ final class Auth
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [Db::nowMs(), $personId]);
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ?', [$personId]);
             Sharing::peopleChanged($this->pdo, $personId);
+            // Only their own lists come back if they are invited again. Others would have to choose them anew.
+            Db::run($this->pdo, 'DELETE FROM list_people WHERE person_id = ? AND list_id NOT IN (SELECT id FROM lists WHERE created_by = ?)', [$personId, $personId]);
         });
     }
 

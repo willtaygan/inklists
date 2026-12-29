@@ -93,6 +93,16 @@ try {
   check('and nobody else’s', !await has(back, L));
   check('their old sign-in stays ended', (await call(s, 'sync', {}, oldCat)).status === 401);
 
+  // Removed and invited again: a list that went back to Just me meanwhile stays that way.
+  const diary = id();
+  await ann.edit([{ type: 'list', target: diary, create: true, set: { name: 'Diary' } }]); await ann.sync(); await share('Ann', diary, [who.Cat]);
+  await call(s, 'people/remove', { id: who.Cat }, tokens.Ann); await ann.sync();
+  check('after a removal the list says Just me', ann.lists.get(diary).shared === 'me');
+  await ann.edit([{ type: 'item', target: id(), create: true, list: diary, set: { text: 'Secret' } }]); await ann.sync();
+  tokens.Cat = await person(s, 'Cat');
+  const again = phone('Cat');
+  check('and inviting them again does not show it to them', !await has(again, diary) && await has(again, only) && (await call(s, 'lists/sharing', { id: diary }, tokens.Ann)).shared === 'me');
+
   // A list from before this version is shared with everyone, and its maker can change that.
   const before = id();
   await send('Ben', [op('list', before, { name: 'Before' }, { create: true })]);
