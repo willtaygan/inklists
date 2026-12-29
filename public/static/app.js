@@ -491,7 +491,7 @@ function listScreen(id) {
     if (i.done) return edit([{ type: 'item', target: itemId, set: { done: false } }]);
     settling.add(itemId);
     clearTimeout(settle);
-    settle = setTimeout(() => { settling.clear(); refresh(); }, 700);
+    settle = setTimeout(() => { settling.clear(); refresh(); }, 2000); // longer than most people take to tap the next one
     return editWithUndo('Completed', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
   }
   /** Draw the items. If the one with the focus moves away, the next one gets it, so a keyboard can go on from there. */

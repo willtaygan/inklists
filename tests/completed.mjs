@@ -51,7 +51,7 @@ try {
   await wait(1000);
   check('a second tap does not complete the item that moved up', under === 'Eggs' && await item(phone, 'Eggs').getAttribute('aria-checked') === 'false' && await row(phone, 1).isVisible(), under);
   await wait(400); const [eggs, bread] = [await item(phone, 'Eggs').boundingBox(), await item(phone, 'Bread').boundingBox()];
-  for (const b of [eggs, bread]) { await phone.touchscreen.tap(b.x + 90, b.y + b.height / 2); await wait(450); } // at a person's speed, without the pause of unhurried()
+  for (const b of [eggs, bread]) { await phone.touchscreen.tap(b.x + 90, b.y + b.height / 2); await wait(1000); } // at a person's speed, without the pause of unhurried()
   check('while someone taps down the list, nothing moves', await phone.locator('ul[aria-label="To get"] li').count() === 3);
   await ok('and then they all move together', () => row(phone, 3).waitFor());
   await shot(phone, '9-completed-hidden-phone-light');

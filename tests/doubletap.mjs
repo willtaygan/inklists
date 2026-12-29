@@ -42,7 +42,7 @@ try {
     check(`${on}: two taps on one item still complete it and take that back`, await settled(long, 'a1,b2,a3,a4,a5,a6,a7,a8') === 'a1,b2,a3,a4,a5,a6,a7,a8', await state(long));
     // What moves into place under the finger is not touched either.
     await p.getByLabel('Add an item').click(); check(`${on}: a tap in a box is no burst`, await p.getByLabel('Add an item').evaluate(e => e === document.activeElement));
-    await item('a7').click(); await item('a8').click(); await p.waitForTimeout(1200); await button('Show completed').click(); await p.waitForTimeout(600); await twice(item('a8'), 140);
+    await item('a7').click(); await item('a8').click(); await p.waitForTimeout(2600); await button('Show completed').click(); await p.waitForTimeout(600); await twice(item('a8'), 140);
     check(`${on}: un-completing one item leaves the next one completed`, await settled(long, 'a1,b2,a3,a4,a5,a6,a7 done,a8') === 'a1,b2,a3,a4,a5,a6,a7 done,a8', await state(long));
     await button('Hide completed').click();
     for (const t of ['a3', 'a4']) { await button(`Edit ${t}`).click(); await p.waitForTimeout(500); await p.locator('dialog').getByRole('button', { name: 'Remove' }).click(); await item(t).waitFor({ state: 'detached' }); await p.waitForTimeout(500); }
