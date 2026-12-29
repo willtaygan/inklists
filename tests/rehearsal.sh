@@ -154,17 +154,18 @@ done
 umount /etc/caddy; same '…and the real one still in place' "$(h $cf)" "$c"
 # The Caddyfile is other people's too.
 f=/srv/inklists/current/deploy/caddy-site.sh; cp -p $cf "$w/cf2"
-bash $f remove >/tmp/o 2>&1 & p=$!; until compgen -G '/etc/caddy/.inklists-back.*' >/dev/null || ! kill -0 $p 2>/dev/null; do :; done; echo '# added by someone else' >> $cf; wait $p
+bash $f remove >/tmp/o 2>&1 & p=$!; until cmp -s $cf /etc/caddy/.inklists-back.* 2>/dev/null || ! kill -0 $p 2>/dev/null; do :; done; echo '# added by someone else' >> $cf; wait $p
 same 'an edit that someone makes meanwhile is kept' "$? $(tail -1 $cf) $(grep -c '>>> inklists' $cf)" '1 # added by someone else 1'
 cp -p "$w/cf2" $cf; printf 'five.home.test {\n\trespond "five"\n}\n' >> $cf
 no 'edits that Caddy does not run yet are not put live' 'not running yet' bash $f remove; ok '…and stay in the file' $(grep -c five.home.test $cf)
 # A block pasted by hand, with no empty line around it.
-python3 -I - $cf "$w/cf2" <<'PY'
+python3 -I - $cf "$w/cf2" "$w/want" <<'PY'
 import sys
 t = open(sys.argv[2]).read(); i = t.index('# >>> inklists'); j = t.index('# <<< inklists') + len('# <<< inklists\n')
-open(sys.argv[1], 'w').write('# mine\n' + t[i:j] + t[:i] + t[j:])
+rest = t[:i] + t[j:] + '# mine\n'
+open(sys.argv[1], 'w').write(rest + t[i:j] + '# also mine\n'); open(sys.argv[3], 'w').write(rest + '# also mine\n')
 PY
-{ echo '# mine'; sed '/^# >>> inklists/,/^# <<< inklists/d' "$w/cf2"; } > "$w/want"; systemctl reload caddy
+ systemctl reload caddy
 t 'a block pasted by hand can be removed' bash $f remove; same '…without touching the lines around it' "$(h $cf)" "$(h "$w/want")"
 cp -p "$w/cf2" $cf; systemctl reload caddy; for i in $(seq 20); do [[ $(curl -s -o /dev/null -w '%{http_code}' $site/) == 200 ]] && break; sleep 1; done
 mv $D/lists.sqlite $D/away; no 'an upgrade never starts empty lists over missing ones' 'are missing' bash "$go"; mv $D/away $D/lists.sqlite
