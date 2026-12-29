@@ -1,4 +1,4 @@
-import { Store, IdbStorage, newId } from '/core.js';
+import { Store, IdbStorage, newId, tidy } from '/core.js';
 
 const $ = id => document.getElementById(id);
 const screen = $('screen'), toast = $('toast'), dialog = $('dialog');
@@ -44,8 +44,7 @@ async function pump() {
     do {
       again = false;
       const before = store.meta.cursor;
-      const seen = await alone(() => store.sync());
-      for (const id of seen) news.add(id);
+      await alone(() => store.sync());
       if (store.meta.cursor !== before) tabs?.postMessage('changed');
     } while (again);
     failures = 0; problem = '';
@@ -69,7 +68,17 @@ async function signedOut() {
   go();
 }
 async function enter(person) {
-  await alone(() => storage.wipe({ me: person }, store.meta.me?.id === person.id));
+  clearTimeout(timer);
+  await store.load();
+  const was = store.meta.me, n = store.waiting.length;
+  const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
+  if (was && !same && n && !confirm(`${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'has' : 'have'} not been sent. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`)) {
+    history.replaceState(null, '', '/#/');
+    await signedOut();
+    await api('logout').catch(() => {});
+    return say(`Sign in as ${was.name} to send what is waiting.`);
+  }
+  await alone(() => storage.wipe({ me: person }, same));
   await store.load();
   navigator.storage?.persist?.();
   history.replaceState(null, '', '/#/');
@@ -101,6 +110,23 @@ async function editWithUndo(message, changes, back) {
 
 // ---- Screens ----
 let refresh = () => {}, news = new Set();
+store.onchange = ids => { for (const id of ids) news.add(id); paintLost(); refresh(); };
+/** What the server could not keep, on every screen until the person has read it: this phone may hold the only copy. */
+let painted = '[]';
+function paintLost() {
+  const box = $('lost'), all = signedIn() ? store.lost() : [], now = JSON.stringify(all);
+  if (now === painted) return; // nothing under a finger is replaced
+  painted = now;
+  box.hidden = !all.length;
+  box.replaceChildren(...(all.length ? [h('h2', {}, 'Not saved'),
+    h('p', {}, 'InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.'),
+    h('ul', {}, all.map(({ type, set, about }) => {
+      const name = set.text ?? set.name ?? about.text ?? (type === 'list' ? 'A list' : 'An item');
+      const what = [set.done && 'ticked', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
+      return h('li', {}, h('span', {}, `${name}${type === 'item' && about.list ? ` (${about.list})` : ''}${what}`));
+    })),
+    h('button', { class: 'main', onclick: () => store.forgetLost().then(() => tabs?.postMessage('changed')) }, 'OK')] : []));
+}
 const settling = new Set(); // just ticked here: stays put long enough to see the line drawn
 const statusLine = () => h('div', { id: 'status', role: 'status', hidden: true });
 function paintStatus() {
@@ -179,7 +205,7 @@ function addRow(label, placeholder, add) {
   const input = h('input', { 'aria-label': label, placeholder, maxlength: 500, enterkeyhint: 'done', autocomplete: 'off', autocapitalize: 'sentences' });
   return h('form', { class: 'add', onsubmit: async e => {
     e.preventDefault();
-    const text = input.value.trim();
+    const text = tidy(input.value);
     if (!text) return;
     input.value = '';
     try { await add(text); } catch { input.value = text; }
@@ -273,7 +299,7 @@ dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
 function editBox(heading, value, max, save, ...others) {
   const box = h('textarea', { name: 'text', rows: 2, maxlength: max, 'aria-label': heading, enterkeyhint: 'done' });
   box.value = value;
-  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = box.value.trim(); close(); if (t && t !== value) save(t); } }, box,
+  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = tidy(box.value); close(); if (t && t !== value) save(t); } }, box,
     h('div', { class: 'bar' }, h('button', { class: 'main', type: 'submit' }, 'Save'), h('button', { type: 'button', class: 'link', onclick: close }, 'Cancel'), ...others));
   box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f.requestSubmit(); } });
   ask(h('h2', {}, heading), f);

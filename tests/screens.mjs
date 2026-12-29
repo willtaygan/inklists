@@ -1,21 +1,32 @@
 // The real screens in Safari's engine at iPhone size: two family members' phones side by side.
 import { mkdirSync } from 'node:fs';
 import { webkit, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, runPhp } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer();
 const browser = await webkit.launch();
-const errors = [];
+const errors = [], asked = [];
+let answer = true; // to the browser's own yes/no boxes
 try {
   const phone = async (invite, scheme = 'light') => {
     const ctx = await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url, colorScheme: scheme });
     // Lets a test drop the phone's database connection the way iOS does to an app in the background.
     await ctx.addInitScript(() => { const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...a) { const r = open.apply(this, a); r.addEventListener('success', () => { window.phoneDb = r.result; }); return r; }; });
+    // Lets a test hold back or fail the phone's syncing: window.net = 'hold' or 'fail'.
+    await ctx.addInitScript(() => {
+      const real = window.fetch; Object.assign(window, { held: [], sent: 0 });
+      window.fetch = (url, o) => {
+        if (!String(url).endsWith('/sync')) return real(url, o);
+        const go = async () => { const r = await real(url, o); if (JSON.parse(o.body).ops.length) window.sent++; return r; };
+        if (window.net === 'fail') return Promise.reject(new TypeError('no signal'));
+        return window.net === 'hold' ? new Promise((yes, no) => window.held.push(() => go().then(yes, no))) : go();
+      };
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', e => errors.push(String(e)));
-    page.on('dialog', d => d.accept());
+    page.on('dialog', d => { asked.push(d.message()); return answer ? d.accept() : d.dismiss(); });
     await page.goto(`/#invite=${invite}`);
     return page;
   };
@@ -70,11 +81,26 @@ try {
   await add(alex, 'Candles').catch(() => {});
   await ok('edits still work after the phone dropped its database', () => item(robin, 'Candles').waitFor());
 
+  // Slow connection: news arrives with one reply while the next request hangs. A tap must do what the screen shows.
+  await robin.evaluate(() => { window.net = 'hold'; });
+  await ok('news is drawn while the next request is still on its way', async () => {
+    await robin.waitForFunction(() => window.held.length === 1);
+    const before = await alex.evaluate(() => window.sent);
+    await item(alex, 'Eggs').click(); await alex.waitForFunction(n => window.sent > n, before);
+    await robin.evaluate(() => { dispatchEvent(new Event('online')); window.held[0](); });
+    await robin.waitForFunction(() => window.held.length === 2);
+    await ticked(robin, 'Eggs');
+  });
+  await robin.evaluate(() => { window.net = 'ok'; window.held.slice(1).forEach(go => go()); });
+  await item(alex, 'Eggs').click(); await ticked(alex, 'Eggs', false); await ticked(robin, 'Eggs', false);
+
   // Without a signal
   await s.stop();
   await item(alex, 'Eggs').click();
   await alex.getByRole('button', { name: 'Edit Milk' }).click(); await alex.getByLabel('Edit item').fill('Oat milk'); await alex.getByRole('button', { name: 'Save' }).click();
-  await item(robin, 'Milk').click(); await add(robin, 'Bread');
+  await item(robin, 'Milk').click();
+  await robin.getByLabel('Add an item').fill('\u0085'); await robin.getByLabel('Add an item').press('Enter'); await add(robin, 'Bread');
+  check('an item of only invisible characters is not added', await robin.locator('[role=checkbox]').evaluateAll(all => all.every(e => /[^\p{Cc}\s]/u.test(e.ariaLabel))));
   await ok('it says it is offline and what is waiting', () => robin.getByText('Offline. 2 changes will be sent later.').waitFor());
   await robin.screenshot({ path: `${shots}/4-offline-dark.png`, fullPage: true });
   await robin.reload();
@@ -116,23 +142,66 @@ try {
   await ok('a long list name is cut between characters, not inside one', () => alex.getByRole('heading', { name: 'a' + '🎂'.repeat(79), exact: true }).waitFor());
   await alex.getByRole('button', { name: 'All lists' }).click();
 
+  // An item added without a signal to a list that the restored copy does not have.
+  await alex.getByLabel('New list').fill('Party'); await alex.getByLabel('New list').press('Enter');
+  await alex.getByRole('heading', { name: 'Party' }).waitFor();
+  await robin.goto('/#/'); await robin.getByRole('button', { name: /Party/ }).click();
+  await robin.getByRole('heading', { name: 'Party' }).waitFor();
+  await s.stop();
+  await add(robin, 'Balloons');
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM lists WHERE name = 'Party'; UPDATE counter SET epoch = 'restored'");`, { DB: s.db });
+  await s.start();
+  const notice = robin.getByRole('region', { name: 'Not saved' });
+  await ok('an edit that could not be kept is shown', async () => { await robin.evaluate(() => dispatchEvent(new Event('online'))); await notice.getByText('Balloons (Party)').waitFor(); });
+  await robin.screenshot({ path: `${shots}/8-not-saved-dark.png` });
+  await robin.reload();
+  await ok('and still is after closing the app', () => notice.getByText('Balloons (Party)').waitFor());
+  await ok('until it is read', async () => { await notice.getByRole('button', { name: 'OK' }).click(); await notice.waitFor({ state: 'hidden' }); await robin.reload(); await robin.getByRole('button', { name: 'Settings' }).or(robin.getByRole('button', { name: 'All lists' })).first().waitFor(); check('…and does not come back', !await notice.isVisible()); });
+  await alex.goto('/#/');
+  await robin.goto('/#/'); await robin.getByRole('button', { name: /Shopping/ }).click();
+  await robin.evaluate(() => { window.net = 'fail'; });
+  await add(robin, 'Unsent tea');
+
   await alex.getByRole('button', { name: 'Settings' }).click();
   await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).waitFor();
   await alex.screenshot({ path: `${shots}/5-settings.png`, fullPage: true });
   await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).click();
+  await robin.evaluate(() => { window.net = 'ok'; dispatchEvent(new Event('online')); });
   await ok('a phone signed out from afar shows the sign-in page', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
   const left = await robin.evaluate(() => new Promise(r => { const o = indexedDB.open('inklists'); o.onsuccess = () => { const q = o.result.transaction('items').objectStore('items').count(); q.onsuccess = () => r(q.result); }; }));
   check('and the lists are gone from it', left === 0, left);
   await robin.screenshot({ path: `${shots}/6-signin-dark.png` });
   await robin.getByLabel('Your name').fill('robin'); await robin.getByLabel('Password').fill('wrong-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
   await ok('a wrong password says so', () => robin.getByText('do not match').waitFor());
+  const signInAs = async who => { await robin.getByLabel('Your name').fill(who); await robin.getByLabel('Password').fill(`${who}-password`); await robin.getByRole('button', { name: 'Sign in' }).click(); };
+  answer = false; asked.length = 0; await signInAs('Alex');
+  await ok('signing in as someone else asks before dropping unsent edits', async () => { await robin.getByText('Sign in as Robin').waitFor(); check('…and says whose and how many', /^1 change .*Robin/.test(asked.join()), asked); });
+  answer = true;
+  await robin.getByLabel('Your name').fill('Robin');
   await robin.getByLabel('Password').fill('Robin-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
   await ok('signing back in brings the lists back', () => robin.getByRole('button', { name: /Shopping/ }).waitFor());
+  await ok('and saying no kept the unsent edit', async () => { await robin.getByRole('button', { name: /Shopping/ }).click(); await item(robin, 'Unsent tea').waitFor(); await robin.locator('#status').waitFor({ state: 'hidden' }); await robin.goto('/#/'); });
   await robin.getByRole('button', { name: 'Settings' }).click();
   await robin.getByText('This device', { exact: true }).waitFor();
   check('a family member does not see the people page', await robin.getByText('Name of someone to invite').count() === 0 && await robin.getByLabel('Name of someone to invite').count() === 0);
   await robin.getByRole('button', { name: 'Sign out of this device' }).click();
   await ok('signing out works', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
+
+  // The phone's own database keeps the promises that sync.mjs checks with the one in memory.
+  const kept = await alex.evaluate(async () => {
+    const { IdbStorage } = await import('/core.js'), db = new IdbStorage('test');
+    const op = n => ({ id: n, base: 5 }), commit = (epoch, sent, refused) => db.commit({ reset: false, lists: [], items: [], sent, refused, meta: { epoch, cursor: 9 } });
+    await commit('one', [], []);
+    const rows = await db.add([op('a'), op('b'), op('c')], 'one');
+    await commit('one', [rows[0].key], [op('a')]); const same = (await db.read()).waiting.map(w => w.op.base);
+    await commit('two', [rows[1].key], [op('b')]); const restored = (await db.read()).waiting.map(w => w.op.base);
+    const late = (await db.add([op('d')], 'one'))[0].op.base, fine = (await db.add([op('e')], 'two'))[0].op.base;
+    await db.forget(['a']); const refused = (await db.read()).refused.map(o => o.id);
+    await db.wipe({}, true); const same2 = (await db.read()).refused.length; await db.wipe({}, false);
+    return { same, restored, late, fine, refused, same2, end: (await db.read()).refused.length };
+  });
+  check('the phone database forgets bases after a restore and keeps refused edits until seen',
+    JSON.stringify(kept) === JSON.stringify({ same: [5, 5], restored: [0], late: 0, fine: 5, refused: ['b'], same2: 1, end: 0 }), kept);
 
   check('no script errors', errors.length === 0, errors);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
