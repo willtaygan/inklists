@@ -8,8 +8,10 @@
 	}
 }
 
+# A file server hides the Caddyfile by its path, which is part of what Caddy says it runs.
 one.home.test {
 	respond "one"
+	file_server
 }
 
 two.home.test, three.home.test {

@@ -101,6 +101,7 @@ adapt "$new" --validate >/dev/null || { cat "$err" >&2; fail "$(caddy version | 
 
 # The reload would also bring in edits that someone made to the file but did not load yet. Those are theirs to load.
 was=$(adapt "$back") || { cat "$err" >&2; fail 'Caddy cannot read the present file; nothing changed.'; }
+was=${was//"$back"/$live}    # a file server hides the Caddyfile by its path, and Caddy read it at its own
 admin=$(python3 -I -c 'import json, sys; a = (json.load(sys.stdin) or {}).get("admin", {}); print("off" if a.get("disabled") else a.get("listen", "localhost:2019"))' <<<"$was")
 [[ $admin != off ]] || by_hand 'this Caddyfile has "admin off", so Caddy cannot load a changed file while it runs; nothing changed. Restart Caddy instead of reloading it.'
 if ! running=$(curl -sf --max-time 10 "http://$admin/config/"); then echo 'Note: could not ask Caddy whether it already runs the present Caddyfile.'
