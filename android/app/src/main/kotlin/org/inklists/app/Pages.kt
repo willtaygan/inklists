@@ -1,5 +1,6 @@
 package org.inklists.app
 
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -50,7 +51,8 @@ private fun Status(app: InkLists, view: View) {
 @Composable
 fun Welcome(app: InkLists, view: View) {
     var useInvite by rememberSaveable { mutableStateOf(false) }
-    if (useInvite) InvitePage(app, view) { useInvite = false } else SignInPage(app, view) { app.notice = ""; useInvite = true }
+    val kept = rememberSaveableStateHolder() // the address and name stay typed in while looking for an invite
+    if (useInvite) InvitePage(app, view) { useInvite = false } else kept.SaveableStateProvider("sign-in") { SignInPage(app, view) { app.notice = ""; useInvite = true } }
 }
 
 /** Somebody else signing in here would remove this person's unsent edits, so say whose they are first. */
@@ -131,7 +133,7 @@ fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
     Page(if (archived) "Archived lists" else "Lists", onBack = if (archived) nav::back else null, action = if (archived) null else "Settings" to { nav.open("settings") }, scroll = false,
         buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
         if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else "No lists yet. Make your first one, like “Groceries”.")
-        Rows(lists.map { it.id }) {
+        Rows(listOf(lists.map { it.id }, app.problem.isEmpty(), app.notice)) {
             items(lists) { l -> BigRow(l.name, left[l.id]?.let { "$it left" } ?: "Nothing left") { nav.open("list/${l.id}") } }
         }
         Status(app, view)
@@ -262,8 +264,8 @@ fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
 fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
     val rows = remember(view) { val since = System.currentTimeMillis() - KEEP_REMOVED_MS; view.items.values.filter { it.list == id && it.deleted && (it.deletedAt ?: 0) > since }.sortedByDescending { it.deletedAt } }
     Page("Removed items", onBack = nav::back, scroll = false) {
-        Box(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), Alignment.CenterStart) { Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.") }
-        Rows(rows.map { it.id }) {
+        Box(Modifier.fillMaxWidth().lineBelow().heightIn(min = rowHeight()), Alignment.CenterStart) { Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.") }
+        Rows(listOf(rows.map { it.id }, app.problem.isEmpty(), app.notice)) {
             items(rows) { i ->
                 Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), verticalAlignment = Alignment.CenterVertically) {
                     TextMMD(i.text, Modifier.weight(1f).padding(start = SIDE), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)

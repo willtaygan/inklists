@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class JourneyTest {
+    init { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(true) } // a key pressed by adb makes Android think a real keyboard is in use, and open boxes by itself
     @get:Rule val phone = createAndroidComposeRule<MainActivity>()
     private val args = InstrumentationRegistry.getArguments()
     private val server get() = args.getString("server")!!
@@ -56,6 +57,7 @@ class JourneyTest {
         see("Server address"); shot("01-sign-in")
         phone.onNodeWithText("New here", substring = true).assertIsDisplayed(); phone.onNodeWithContentDescription("Scroll down").assertDoesNotExist() // it all fits
         type("Server address", "http://lists.example.com"); type("Your name", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
+        press("Use invite"); press("Back"); see("lists.example.com")
         type("Password", ""); press("Sign in"); see("Type your name"); press("Sign in"); phone.onNodeWithText("Type your name", substring = true).assertIsDisplayed()
         signIn("wrong"); see("do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
         signIn("A-password"); see("No lists yet")
@@ -117,6 +119,7 @@ class JourneyTest {
         edit.fetchSemanticsNode().let { assertEquals(it.size.height.toFloat(), it.boundsInRoot.height, 1f)
             val window = phone.activity.window.decorView; val keys = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
             assertTrue("the keyboard is open", keys > 0); assertTrue(it.boundsInWindow.bottom <= window.height - keys) }
+        repeat(2) { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK) }; settle(); see("shed today") // Back twice only closes the keyboard
         press("Save"); see("Options")
         // A second tap, while the rows have just moved up under the finger, ticks nothing.
         settle(); val spot = box("Item 1").fetchSemanticsNode().boundsInRoot.center

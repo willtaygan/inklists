@@ -1,6 +1,9 @@
 package org.inklists.app
 
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -9,6 +12,7 @@ import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.platform.LocalView
 import com.mudita.mmd.ThemeMMD
 import org.inklists.core.View
 
@@ -58,13 +62,39 @@ private fun Screens(app: InkLists) {
     key(view.meta.me?.id) { SignedIn(app, view) }
 }
 
+/**
+ * Whether a Back is the second of a double press meant to close the keyboard: it must not throw away what was typed.
+ * The keyboard takes the first press; one that comes here while it is still up, or has only just gone, is the second.
+ */
+@Composable
+private fun strayBack(): () -> Boolean {
+    val window = LocalView.current
+    val keys = remember(window) { object : ViewTreeObserver.OnGlobalLayoutListener {
+        var up = false; var changed = 0L; var held = false
+        override fun onGlobalLayout() {
+            val now = window.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            if (now != up) { up = now; held = false; if (!now) changed = SystemClock.uptimeMillis() }
+        }
+        fun stray(): Boolean {
+            onGlobalLayout()
+            val now = SystemClock.uptimeMillis()
+            if (now < changed + STRAY_MS) return true
+            if (!up || held) return false // only once, so nobody is ever stuck
+            held = true; changed = now; return true
+        }
+    } }
+    DisposableEffect(keys) { window.viewTreeObserver.addOnGlobalLayoutListener(keys); onDispose { window.viewTreeObserver.removeOnGlobalLayoutListener(keys) } }
+    return keys::stray
+}
+
 @Composable
 private fun SignedIn(app: InkLists, view: View) {
     val pages = rememberSaveable { mutableStateOf(listOf("lists")) }
     // Pages further back keep their place, such as how far a list was scrolled. A page that was left is forgotten.
     val kept = rememberSaveableStateHolder()
     val nav = remember { Nav(app, pages, kept::removeState) }
-    BackHandler(nav.canGoBack) { nav.back() }
+    val stray = strayBack()
+    BackHandler(nav.canGoBack) { if (!stray()) nav.back() }
     val id = nav.page.substringAfter('/')
     kept.SaveableStateProvider(nav.page) {
         when (nav.page.substringBefore('/')) {

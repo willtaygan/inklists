@@ -147,7 +147,7 @@ private fun Scrolling(modifier: Modifier, error: Say, content: @Composable Colum
 private object NoGliding : FlingBehavior { override suspend fun ScrollScope.performFling(initialVelocity: Float) = initialVelocity }
 
 /** E Ink shows a change late, so people tap twice, or tap what was there a moment ago. */
-private const val STRAY_MS = 600L
+const val STRAY_MS = 600L
 
 /** Ignore taps for a moment after [what] is on the screen changes places, and a tap that was under way when it did. */
 @Composable
@@ -210,7 +210,7 @@ fun Modifier.lineBelow() = drawBehind {
     drawRect(Color.Black, Offset(0f, size.height - h), Size(size.width, h))
 }
 
-/** A whole row to press, with something small on the right. [opens] a page, or does something at once. */
+/** A whole row to press, with something small on the right. [opens] a page, or does something at once; very large words need the room of the arrow. */
 @Composable
 fun BigRow(text: String, right: String = "", opens: Boolean = true, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).lineBelow().height(rowHeight()).padding(horizontal = SIDE),
@@ -218,7 +218,7 @@ fun BigRow(text: String, right: String = "", opens: Boolean = true, onClick: () 
 ) {
     TextMMD(text, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     if (right.isNotEmpty()) TextMMD(right, fontSize = 16.sp, maxLines = 1)
-    if (opens) Icon(painterResource(org.inklists.app.R.drawable.opens), null, Modifier.size(20.dp))
+    if (opens && LocalDensity.current.fontScale < 1.6f) Icon(painterResource(org.inklists.app.R.drawable.opens), null, Modifier.size(20.dp))
 }
 
 /** A small button: the outline is small, the part that can be pressed is not. */
@@ -226,7 +226,7 @@ fun BigRow(text: String, right: String = "", opens: Boolean = true, onClick: () 
 fun Press(label: String, says: String = label, onClick: () -> Unit) = Box(
     Modifier.clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.heightIn(min = 48.dp).padding(horizontal = 12.dp), Alignment.Center,
 ) {
-    TextMMD(label, Modifier.border(LINE, Color.Black, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    TextMMD(label, Modifier.border(LINE, Color.Black, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
 }
 
 @Composable
