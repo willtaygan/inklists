@@ -4,13 +4,17 @@ Shared lists for a household, on your own server. Works in the browser on phones
 
 - Several lists; add, edit, complete, undo, clear, and restore removed items for 30 days. Completed items move out of the way, and a
   Show button brings them back into view.
+- Each list is shared with nobody, everyone, or the people its maker chose. New lists start private.
 - Everyone's changes show up within a few seconds while a list is open.
 - Edits made offline are sent later and merged item by item.
 - People join with an invite link and choose their own password. A lost phone can be signed out.
 - One small PHP and SQLite app: no build step, no outside services, no tracking.
 - A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, exists as a test version.
 
-Everyone on a server sees every list on it, so run one per household.
+**Who sees a list.** Its maker decides, under Shared with. The others can do everything else to it. If the maker is removed, an admin who
+sees the list can change its sharing. Lists only the maker could see are then hidden, and come back if they are invited again under the same
+name, so give a different person a different name. Lists made before this was added stay shared with everyone. The app does not
+show an admin other people's private lists, but **whoever runs the server can read them** in the database and in every copy of it.
 
 ## Install
 
@@ -49,8 +53,8 @@ login may read it. `tools/collect_copy.py` does the collecting on Windows.
 
 **Restore.** Move `lists.sqlite*` out of `/var/lib/inklists/data`, put the copy in that folder owned by `inklists`, then run
 `sudo inklists-admin restore /var/lib/inklists/data/THE-COPY.sqlite`. Everyone has to sign in again. A restored copy also
-brings back people you removed and passwords changed since it was made: check Settings, remove whoever should not be there, and send
-new invites. After restoring a copy without passwords, invite everyone.
+brings back people you removed, passwords changed and who saw each list when it was made: check Settings, remove whoever should not be
+there, and send new invites. After restoring a copy without passwords, invite everyone.
 
 ## Good to know
 
@@ -58,7 +62,7 @@ new invites. After restoring a copy without passwords, invite everyone.
   still ends up with the same list. The merge rules are explained in `src/Sync.php`, with test cases in `docs/merge-cases.json`.
 - Two people adding "Milk" offline gives two Milks.
 - Open screens ask for news every 3 seconds.
-- Not built: private lists, drag to reorder, notifications, due dates.
+- Not built: drag to reorder, notifications, due dates.
 
 ## Working on it
 

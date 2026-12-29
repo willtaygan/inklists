@@ -58,6 +58,13 @@ li { display: flex; align-items: center; border-bottom: 1px solid var(--rule); }
 .done .words span { text-decoration-line: line-through; text-decoration-color: var(--done); }
 .news { animation: news 3s ease-out; }
 @keyframes news { 0%, 50% { background-color: var(--mark); } }
+.pick { display: flex; align-items: center; gap: .75rem; min-height: 52px; margin: 0; padding: .5rem 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
+.pick input { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--done); }
+.pick input:focus-visible { box-shadow: none; outline: 3px solid var(--pen); }
+.pick span { min-width: 0; overflow-wrap: anywhere; }
+.pick small { display: block; }
+.names { padding-left: 2.25rem; }
+form > .names + .error + .main { margin-top: 1.5rem; }
 .add { display: flex; gap: .75rem; align-items: center; padding: .5rem 0; }
 .add input { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .words span { transition: none; } .news { animation-timing-function: step-end; } }

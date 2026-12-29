@@ -1,7 +1,7 @@
 // The Completed section, at iPhone size in Safari's engine and at laptop size in Edge.
 import { mkdirSync } from 'node:fs';
 import { webkit, chromium, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, shareNew } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer(), errors = [];
@@ -64,6 +64,7 @@ try {
   await phone.reload(); await ok('it is still open after reopening the app', () => item(phone, 'Milk').waitFor());
 
   // Another person: closed for them, whatever Alex chose.
+  await shareNew(s, 'Groceries');
   const dark = await open(safari, 'Robin', { ...devices['iPhone 15'], colorScheme: 'dark' });
   await dark.goto(list); await ok('the choice belongs to one device', async () => { await row(dark, 3).waitFor(); await hidden(item(dark, 'Milk')); });
   await shot(dark, '9-completed-hidden-phone-dark');

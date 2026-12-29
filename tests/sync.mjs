@@ -21,6 +21,8 @@ try {
     return p;
   };
 
+  const share = list => call(server, 'lists/share', { id: list, with: 'everyone' }, tokens.A); // new lists are private
+
   // --- The written cases. Steps happen in order, 40 ms apart. ---
   // The server's clock is real, so a phone's edits are aged by really waiting between steps. The trip to the server adds
   // to that age, so on a busy computer a case only counts if every trip was shorter than the wait; if not, wait longer.
@@ -32,6 +34,7 @@ try {
     const phones = Object.fromEntries(names.map(n => [n, phone(n, () => Date.now() + wrong[n])]));
     const L = id(), X = id();
     await phones.A.store.edit([{ type: 'list', target: L, create: true, set: { name: 'Groceries' } }, { type: 'item', target: X, create: true, list: L, set: { text: 'Milk' } }]);
+    await phones.A.store.sync(); await share(L);
     for (const n of names) await phones[n].store.sync();
     const last = {};
     for (const s of c.steps) {
@@ -62,6 +65,7 @@ try {
     const phones = names.map(n => phone(n, (w => () => Date.now() + w)((rnd(3) - 1) * 3.6e6)));
     const L = id();
     await phones[0].store.edit([{ type: 'list', target: L, create: true, set: { name: `Game ${game}` } }]);
+    await phones[0].store.sync(); await share(L);
     for (const p of phones) await p.store.sync();
     let added = 0;
     for (let step = 0; step < 70; step++) {
@@ -91,6 +95,7 @@ try {
   const op = (type, target, set, more = {}) => ({ id: id(), type, target, set, made_at: now(), base: 0, ...more });
   const send = (ops, t = A, more = {}) => call(server, 'sync', { cursor: 0, epoch: '', now: now(), ops, ...more }, t);
   await send([op('list', L, { name: 'Edge' }, { create: true }), op('item', X, { text: 'Eggs' }, { create: true, list: L })]);
+  await share(L);
   await send([op('item', X, { done: true }, { made_at: now() + 60000 })]);
   const older = await send([op('item', X, { done: false }, { made_at: now() - 5000 })]);
   check("a phone's own edits apply in order", older.results[0].status === 'applied' && older.items.find(i => i.id === X).done === false);
@@ -161,7 +166,7 @@ try {
   await keeper.store.edit([{ type: 'item', target: oops, create: true, list: P, set: { text: 'Oops' } }]);
   await keeper.store.edit([{ type: 'item', target: oops, set: { deleted: true } }]);
   await keeper.store.edit([{ type: 'item', target: Z, set: { text: 'x'.repeat(501) } }]);
-  sql(`DELETE FROM items WHERE list_id = '${P}'; DELETE FROM lists WHERE id = '${P}'; UPDATE counter SET epoch = 'restored once more'`);
+  sql(`DELETE FROM items WHERE list_id = '${P}'; DELETE FROM list_people WHERE list_id = '${P}'; DELETE FROM lists WHERE id = '${P}'; UPDATE counter SET epoch = 'restored once more'`);
   keeper.drop = true; await keeper.store.sync().catch(() => {}); // the first reply is lost
   await keeper.store.sync();
   const lost = () => keeper.store.lost().map(e => [e.about.list, e.set.text ?? e.about.text.slice(0, 20), e.set.done]);
@@ -171,14 +176,6 @@ try {
   check('and are still there after closing the app', JSON.stringify(lost()) === want, lost());
   await keeper.store.forgetLost(); await keeper.store.load();
   check('until the person has seen them', keeper.store.lost().length === 0 && keeper.store.waiting.length === 0);
-
-  // --- A list limited to chosen people. ---
-  runPhp(`$p = InkLists\\Db::open(getenv('DB')); InkLists\\Db::run($p, "UPDATE lists SET audience = 'chosen' WHERE id = ?", ['${L}']);
-    InkLists\\Db::run($p, "INSERT INTO list_people SELECT '${L}', id FROM people WHERE name = 'A'");`, { DB: server.db });
-  const b = await send([], tokens.B), a = await send([]);
-  check('a limited list is hidden from others', !b.lists.some(l => l.id === L) && !b.items.some(i => i.list === L) && a.lists.some(l => l.id === L));
-  const poke = await send([op('item', X, { done: true }), op('item', id(), { text: 'in' }, { create: true, list: L }), op('list', L, { name: 'mine' })], tokens.B);
-  check('and others cannot change it', poke.results.every(r => r.status === 'rejected' && r.error === 'not_your_list'), poke.results);
 
   // --- Removed for good after 30 days: a phone that was away still loses the item. ---
   const away = phone('A', now), busy = phone('A', now), gone = id();

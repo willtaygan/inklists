@@ -131,6 +131,11 @@ try {
         case '/api/v1/devices/sign-out':
             $auth->revoke($me, $text('id'));
             reply(['ok' => true]);
+        case '/api/v1/lists/sharing':
+            reply(['ok' => true] + (new Sharing($pdo))->show($me, $text('id')));
+        case '/api/v1/lists/share':
+            (new Sharing($pdo))->change($me, $text('id'), $in['with'] ?? null);
+            reply(['ok' => true]);
         case '/api/v1/people':
             reply(['ok' => true, 'people' => $auth->people($me)]);
         case '/api/v1/people/add':

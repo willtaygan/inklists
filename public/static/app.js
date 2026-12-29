@@ -158,7 +158,7 @@ function paintLost() {
   painted = now;
   box.hidden = !all.length;
   box.replaceChildren(...(all.length ? [h('h2', {}, 'Not saved'),
-    h('p', {}, 'InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.'),
+    h('p', {}, 'InkLists could not keep these changes. The list or item may be gone, or no longer shared with you. Add them again if you still need them.'),
     h('ul', {}, all.map(({ type, set, about }) => {
       const name = set.text ?? set.name ?? about.text ?? (type === 'list' ? 'A list' : 'An item');
       const what = [set.done && 'completed', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
@@ -205,6 +205,7 @@ function go() {
   if (at.startsWith('#invite=')) return welcome(at.slice(8));
   if (!signedIn()) return signIn();
   if (page === 'list') return listScreen(id);
+  if (page === 'sharing') return sharingScreen(id);
   if (page === 'removed') return removedScreen(id);
   if (page === 'archived') return listsScreen(true);
   if (page === 'settings') return settingsScreen();
@@ -318,7 +319,7 @@ function listsScreen(archived) {
 
 function listScreen(id) {
   if (!store.view().lists.has(id)) {
-    show('', back(), h('p', {}, 'This list is not on this phone yet.'), statusLine());
+    show('', back(), h('p', {}, 'This list is not on this phone. It may be new, or no longer shared with you.'), statusLine());
     refresh = () => { paintStatus(); if (store.view().lists.has(id)) go(); };
     return paintStatus();
   }
@@ -334,9 +335,9 @@ function listScreen(id) {
   const flip = h('button', { class: 'link', 'aria-controls': 'completed', onclick: () => { localStorage.setItem('show-completed', shown() ? '0' : '1'); refresh(); } });
   const bar = h('div', { class: 'bar' }, count, flip), completed = h('section', {}, bar, box);
   bar.addEventListener('animationend', () => bar.classList.remove('news'));
-  const note = h('p', { class: 'soft' }, 'This list is archived.');
+  const note = h('p', { class: 'soft' }, 'This list is archived.'), who = h('button', { class: 'link soft', onclick: () => { location.hash = `#/sharing/${id}`; } });
   show(store.view().lists.get(id).name, h('div', { class: 'bar' }, back(), h('button', { class: 'link', onclick: () => listMenu(id) }, 'List options')),
-    title, statusLine(), note, open, allDone,
+    title, who, statusLine(), note, open, allDone,
     addRow('Add an item', 'Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), completed);
 
   const make = i => {
@@ -382,7 +383,7 @@ function listScreen(id) {
     paintStatus();
     const l = store.view().lists.get(id);
     if (!l) return go();
-    title.textContent = l.name; note.hidden = !l.archived;
+    title.textContent = l.name; who.textContent = `Shared with: ${SHARED[l.shared ?? 'everyone'][0]}`; note.hidden = !l.archived;
     const items = mine(), staying = i => !i.done || settling.has(i.id);
     const leaving = items.filter(i => !staying(i)), show = shown();
     if (!show && leaving.some(i => news.has(i.id))) bar.classList.add('news'); // someone else completed it, out of sight
@@ -417,10 +418,50 @@ function editItem(id) {
 function listMenu(id) {
   const l = store.view().lists.get(id);
   ask(h('h2', {}, l.name), h('ul', {},
+    h('li', {}, h('button', { class: 'open', onclick: () => { close(); location.hash = `#/sharing/${id}`; } }, 'Shared with')),
     h('li', {}, h('button', { class: 'open', onclick: () => { close(); editBox('Rename list', l.name, 80, name => edit([{ type: 'list', target: id, set: { name } }])); } }, 'Rename')),
     h('li', {}, h('button', { class: 'open', onclick: () => { close(); location.hash = `#/removed/${id}`; } }, 'Removed items')),
     h('li', {}, h('button', { class: 'open', onclick: async () => { close(); await edit([{ type: 'list', target: id, set: { archived: !l.archived } }]); location.hash = '#/'; } }, l.archived ? 'Bring back from archive' : 'Archive'))),
   h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Close')));
+}
+/** Lists kept on this phone from before lists could be private have no `shared` yet: they are shared with everyone. */
+const SHARED = { me: ['Just me', 'Nobody else sees this list.'], everyone: ['Everyone', 'Also people who join later.'], chosen: ['Chosen people', 'Only the people you tick.'] };
+/** Who sees a list. Asked and changed on the server, so it needs a connection. */
+async function sharingScreen(id) {
+  const here = location.hash, { since } = store.meta, rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
+  show('Shared with', back(`#/list/${id}`, 'Back to list'), h('h1', {}, 'Shared with'), h('p', {}, store.view().lists.get(id)?.name ?? ''), rest);
+  const sync = () => alone(() => store.sync());
+  let now;
+  try {
+    await sync(); // the server has to know a list that was just made here
+    now = await api('lists/sharing', { id });
+  } catch (e) {
+    if (e.status === 401) return signedOut(since);
+    if (location.hash === here) rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => sharingScreen(id) }, 'Try again'));
+    return;
+  }
+  if (location.hash !== here) return;
+  if (!now.can_change) {
+    return rest.replaceChildren(h('p', { class: 'soft' }, `${now.maker} made this list${now.people.some(p => p.name === now.maker) ? ' and can change who sees it' : ''}.`),
+      h('ul', {}, now.people.map(p => h('li', {}, h('span', { class: 'words' }, p.name)))));
+  }
+  const pick = (type, value, checked, ...words) => h('label', { class: 'pick' }, h('input', { type, name: type === 'radio' ? 'with' : 'person', value, checked }), h('span', {}, ...words));
+  const others = now.people.filter(p => p.id !== store.meta.me.id);
+  const names = h('div', { class: 'names', role: 'group', 'aria-label': 'People' }, others.length
+    ? others.map(p => pick('checkbox', p.id, now.shared === 'chosen' && p.sees, p.name)) : h('p', { class: 'soft' }, 'Nobody else is here yet.'));
+  const f = form(async () => {
+    const data = new FormData(f), choice = data.get('with');
+    try { await api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }); await sync(); } catch (e) {
+      if (e.status === 401) return signedOut(since);
+      throw e;
+    }
+    if (location.hash === here) location.hash = `#/list/${id}`;
+  }, 'Save', h('div', { role: 'radiogroup', 'aria-label': 'Who sees this list' }, Object.entries(SHARED).map(([value, [title, about]]) =>
+    pick('radio', value, now.shared === value, title, h('small', { class: 'soft' }, about)))), names);
+  const flip = () => { names.hidden = new FormData(f).get('with') !== 'chosen'; };
+  f.addEventListener('change', flip);
+  rest.replaceChildren(f);
+  flip();
 }
 function removedScreen(id) {
   const ul = h('ul'), empty = h('p', { class: 'soft' }, 'Nothing was removed in the last 30 days.');
@@ -474,7 +515,7 @@ async function settingsScreen() {
   });
   const person = p => ask(h('h2', {}, p.name), h('ul', {},
     h('li', {}, h('button', { class: 'open', onclick: () => { close(); act(async () => share(p.name, (await api('people/invite', { id: p.id })).invite))(); } }, p.joined ? 'New password link' : 'New invite link')),
-    h('li', {}, h('button', { class: 'open danger', onclick: () => { close(); if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists and items they added stay.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })(); } }, 'Remove from InkLists'))),
+    h('li', {}, h('button', { class: 'open danger', onclick: () => { close(); if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })(); } }, 'Remove from InkLists'))),
   h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Close')));
   await draw();
 }

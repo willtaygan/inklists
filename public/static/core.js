@@ -14,7 +14,7 @@ function overlay(rows, op) {
   const map = rows[op.type];
   const row = map.get(op.target);
   if (op.create) {
-    if (!row) map.set(op.target, { id: op.target, created_at: op.made_at, ...(op.type === 'item' ? { list: op.list, done: false, deleted: false } : { archived: false }), ...op.set });
+    if (!row) map.set(op.target, { id: op.target, created_at: op.made_at, ...(op.type === 'item' ? { list: op.list, done: false, deleted: false } : { archived: false, shared: 'me' }), ...op.set });
     return;
   }
   if (!row || (op.only_if_done && !row.done)) return;
@@ -87,9 +87,17 @@ export class Store {
       const reply = await this.send({ epoch: this.meta.epoch, cursor: this.meta.cursor, now: this.clock(), ops: batch.map(w => whole(w.op)) });
       const me = reply.me ?? this.meta.me;
       const refused = batch.map(w => w.op).filter((op, i) => ['gone', 'rejected'].includes(reply.results[i]?.status));
-      await this.storage.commit({ reset: reply.reset, lists: reply.lists, items: reply.items, sent: batch.map(w => w.key), refused,
+      // Lists that are no longer shared with this person leave the phone, items and all.
+      const mine = new Set(reply.list_ids ?? this.lists.keys()), dropLists = [...this.lists.keys()].filter(id => !mine.has(id));
+      const dropItems = dropLists.length ? [...this.items.values()].filter(i => !mine.has(i.list)).map(i => i.id) : [];
+      // Sharing a list sends all its items again: only those that look different are news.
+      const news = reply.reset ? [] : reply.items.filter(i => {
+        const was = this.items.get(i.id);
+        return i.changed_by !== me?.id && !(was && ['text', 'done', 'deleted'].every(k => was[k] === i[k]));
+      }).map(i => i.id);
+      await this.storage.commit({ reset: reply.reset, dropLists, dropItems, lists: reply.lists, items: reply.items, sent: batch.map(w => w.key), refused,
         meta: { ...this.meta, cursor: reply.cursor, epoch: reply.epoch, me } });
-      await this.load(reply.reset ? [] : reply.items.filter(i => i.changed_by !== me?.id).map(i => i.id));
+      await this.load(news);
       if (batch.length < 200) return;
     }
   }
@@ -104,8 +112,10 @@ export class MemoryStorage {
   async read() { return structuredClone({ meta: this.s.meta, lists: [...this.s.lists.values()], items: [...this.s.items.values()], waiting: this.s.waiting, refused: this.s.refused }); }
   async add(ops, epoch) { const rows = ops.map(op => ({ key: ++this.key, op: epoch === (this.s.meta.epoch ?? '') ? op : noBase(op) })); this.s.waiting.push(...structuredClone(rows)); return rows; }
   async forget(ids) { this.s.refused = this.s.refused.filter(op => !ids.includes(op.id)); }
-  async commit({ reset, lists, items, sent, refused, meta }) {
+  async commit({ reset, dropLists = [], dropItems = [], lists, items, sent, refused, meta }) {
     if (reset) { this.s.lists.clear(); this.s.items.clear(); }
+    for (const id of dropLists) this.s.lists.delete(id);
+    for (const id of dropItems) this.s.items.delete(id);
     for (const l of lists) this.s.lists.set(l.id, l);
     for (const i of items) this.s.items.set(i.id, i);
     this.s.waiting = this.s.waiting.filter(w => !sent.includes(w.key));
@@ -166,9 +176,11 @@ export class IdbStorage {
       return () => {};
     });
   }
-  commit({ reset, lists, items, sent, refused, meta }) {
+  commit({ reset, dropLists = [], dropItems = [], lists, items, sent, refused, meta }) {
     return this.tx('readwrite', s => {
       if (reset) { s('lists').clear(); s('items').clear(); }
+      for (const id of dropLists) s('lists').delete(id);
+      for (const id of dropItems) s('items').delete(id);
       for (const l of lists) s('lists').put(l);
       for (const i of items) s('items').put(i);
       for (const k of sent) s('waiting').delete(k);

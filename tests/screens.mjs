@@ -1,7 +1,7 @@
 // The real screens in Safari's engine at iPhone size: two family members' phones side by side.
 import { mkdirSync } from 'node:fs';
 import { webkit, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root, runPhp } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, runPhp, shareNew } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer();
@@ -96,6 +96,7 @@ try {
   await alex.getByLabel('New list').fill('Groceries'); await alex.getByLabel('New list').press('Enter');
   await alex.getByRole('heading', { name: 'Groceries' }).waitFor();
   for (const t of ['Milk', 'Eggs', 'Oat bran']) await add(alex, t);
+  await shareNew(s, 'Groceries');
   check('the add box keeps the keyboard up', await alex.getByLabel('Add an item').evaluate(e => e === document.activeElement));
   await ok('the list appears on the other phone by itself', () => robin.getByRole('button', { name: /Groceries 3 left/ }).click());
 
@@ -181,11 +182,11 @@ try {
   // An item added without a signal to a list that the restored copy does not have.
   await alex.getByLabel('New list').fill('Party'); await alex.getByLabel('New list').press('Enter');
   await alex.getByRole('heading', { name: 'Party' }).waitFor();
-  await robin.goto('/#/'); await robin.getByRole('button', { name: /Party/ }).click();
+  await shareNew(s, 'Party'); await robin.goto('/#/'); await robin.getByRole('button', { name: /Party/ }).click();
   await robin.getByRole('heading', { name: 'Party' }).waitFor();
   await s.stop();
   await add(robin, 'Balloons');
-  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM lists WHERE name = 'Party'; UPDATE counter SET epoch = 'restored'");`, { DB: s.db });
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM list_people; DELETE FROM lists WHERE name = 'Party'; UPDATE counter SET epoch = 'restored'");`, { DB: s.db });
   await s.start();
   const notice = robin.getByRole('region', { name: 'Not saved' });
   await ok('an edit that could not be kept is shown', async () => { await robin.evaluate(() => dispatchEvent(new Event('online'))); await notice.getByText('Balloons (Party)').waitFor(); });
@@ -294,7 +295,7 @@ try {
   kim.removeAllListeners('dialog'); kim.on('dialog', d => { asked.push(d.message()); return d.dismiss(); });
   await kim.evaluate(() => { window.net = 'fail'; });
   await add(kim, 'Stove');
-  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM items WHERE list_id IN (SELECT id FROM lists WHERE name = 'Camping'); DELETE FROM lists WHERE name = 'Camping'; UPDATE counter SET epoch = 'restored 2'");`, { DB: s.db });
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM items WHERE list_id IN (SELECT id FROM lists WHERE name = 'Camping'); DELETE FROM list_people; DELETE FROM lists WHERE name = 'Camping'; UPDATE counter SET epoch = 'restored 2'");`, { DB: s.db });
   await kim.evaluate(() => { location.hash = '#/settings'; }); await kim.getByRole('button', { name: 'Sign out of this device' }).waitFor();
   asked.length = 0; await kim.evaluate(() => { window.net = 'ok'; });
   await kim.getByRole('button', { name: 'Sign out of this device' }).click();

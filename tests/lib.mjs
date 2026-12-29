@@ -51,6 +51,15 @@ export async function person(server, name, isAdmin = false) {
   const invite = inviteOf(admin(server.db, 'add-person', name, ...(isAdmin ? ['--admin'] : [])));
   return (await call(server, 'invite/accept', { invite, password: `${name}-password`, kind: 'app', device: `${name} phone` })).token;
 }
+/** New lists are private. This waits for one to arrive and shares it, for tests that are not about who sees what. */
+export async function shareNew(s, name) {
+  for (let i = 0; i < 100; i++) {
+    if (Number(runPhp(`$p = InkLists\\Db::open(getenv('DB')); $n = 0; foreach (InkLists\\Db::all($p, "SELECT id, created_by FROM lists WHERE name = ? AND audience <> 'everyone'", [getenv('NAME')]) as $l) {
+      (new InkLists\\Sharing($p))->change(['id' => $l['created_by'], 'is_admin' => false], $l['id'], 'everyone'); $n++; } echo $n;`, { DB: s.db, NAME: name }))) return;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  throw new Error('there is no list to share');
+}
 export const id = () => randomUUID();
 
 let pass = 0; const failed = [];
