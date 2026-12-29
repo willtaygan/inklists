@@ -137,14 +137,17 @@ async function enter(request) {
 let toastTimer;
 function say(message, undo) {
   clearTimeout(toastTimer);
-  toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; await undo(); } }, 'Undo')] : []));
-  toast.hidden = false;
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+  steady(() => {
+    toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; await undo(); } }, 'Undo')] : []));
+    toast.hidden = false;
+  });
+  toastTimer = setTimeout(() => steady(() => { toast.hidden = true; }), 8000);
 }
 /** Go to another screen and say there what was done. Must come after go() has drawn it. */
 function goAndSay(to, message, undo) {
   if ((location.hash || '#/') === to) return say(message, undo); // already there: no hashchange will come
-  addEventListener('hashchange', () => say(message, undo), { once: true });
+  const was = places(); // saving may have taken a while, and a tap may be on its way to what is here
+  addEventListener('hashchange', () => { before.push({ at: performance.now(), was }); say(message, undo); }, { once: true });
   open(to);
 }
 async function edit(changes) {
@@ -234,7 +237,7 @@ addEventListener('blur', unpress);
 /** A double tap is one tap: a quick second one at the same place does nothing if something else is there by now, whatever moved,
  *  opened or closed. Nor does a third: a burst is held against what its first tap was on. */
 let tapped = { at: -1000 };
-const thing = e => e?.closest('button, .pick') ?? e;
+const TAPPED = 'button, .pick', thing = e => e?.closest(TAPPED) ?? e;
 document.addEventListener('click', e => {
   if (!e.detail) return; // from the keyboard
   const { at, x, y, on } = tapped, burst = e.timeStamp - at < 500 && Math.hypot(e.clientX - x, e.clientY - y) < 30;
@@ -242,10 +245,10 @@ document.addEventListener('click', e => {
   if (burst && !e.target.closest('.back') && thing(document.elementFromPoint(x, y)) !== on) { e.stopPropagation(); e.preventDefault(); } // two steps back, in a hurry, are meant
 }, true);
 
-/** News, a lost signal or one's own last tap can move the page. A tap in that instant was meant for what was there before, so
- *  for a moment a tap does nothing where something else was. */
+/** News, a lost signal or one's own last tap can move the page, or put the message with Undo over it or take that away. A tap in
+ *  that instant was meant for what was there before, so for a moment a tap does nothing where something else was. */
 let before = []; // what could be tapped, and where, until just now
-const places = () => [...document.querySelectorAll('#lost button, #screen button, #screen input')].map(e => [e, e.getBoundingClientRect()]);
+const places = () => [...document.querySelectorAll('#lost button, #screen :is(button, .pick, :not(.pick) > input), #toast, #toast button')].map(e => [e, e.getBoundingClientRect()]);
 function steady(draw) {
   const was = places();
   draw();
@@ -254,9 +257,10 @@ function steady(draw) {
   if (was.some(([e, r]) => !(Math.abs(r.top - is.get(e)?.top) < 1))) before.push({ at: now, was });
 }
 document.addEventListener('click', e => {
-  const b = e.detail && e.target.closest('button'), x = e.clientX, y = e.clientY, now = performance.now();
-  const other = ([a, r]) => a !== b && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-  if (b && !dialog.contains(b) && !toast.contains(b) && before.some(({ at, was }) => now - at < 300 && was.some(other))) { e.stopPropagation(); e.preventDefault(); }
+  const b = e.detail && e.target.closest(TAPPED), x = e.clientX, y = e.clientY, now = performance.now();
+  const here = ([, r]) => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  const other = was => { const top = was.filter(here).at(-1); return top && top[0] !== b; }; // the message lies over the page, and comes last
+  if (b && !dialog.contains(b) && before.some(({ at, was }) => now - at < 300 && other(was))) { e.stopPropagation(); e.preventDefault(); }
 }, true);
 
 /** Back first closes an open box, and asks before it drops a choice that was not saved. For that, those add a step
@@ -644,8 +648,8 @@ async function settingsScreen(from) {
     await store.load(); tabs?.postMessage('changed');
     open('#/'); go();
   });
-  show('Settings', from ? back(`#/sharing/${from}`, 'Back to Shared with') : back(), h('h1', {}, 'Settings'), h('p', {}, `Signed in as ${me.name}.`), error, rest,
-    h('section', {}, h('button', { class: 'link', onclick: leave }, 'Sign out of this device')));
+  const out = h('section', { hidden: true }, h('button', { class: 'link', onclick: leave }, 'Sign out of this device')); // only once the rest is there: it would come up to where Try again was
+  show('Settings', from ? back(`#/sharing/${from}`, 'Back to Shared with') : back(), h('h1', {}, 'Settings'), h('p', {}, `Signed in as ${me.name}.`), error, rest, out);
   const share = ({ name, joined }, token) => {
     const url = `${location.origin}/#invite=${token}`;
     ask(h('h2', {}, joined ? `New password link for ${name}` : `Invite for ${name}`), h('p', {}, 'Send this link to them only. It works once, for 7 days.'), h('p', {}, h('code', {}, url)),
@@ -682,6 +686,7 @@ async function settingsScreen(from) {
       if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
     }, 'danger']);
   await draw();
+  out.hidden = false;
 }
 
 // ---- Start ----

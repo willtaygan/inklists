@@ -4,7 +4,7 @@ import { startServer, person, call, check, finish, id } from './lib.mjs';
 
 const s = await startServer(), errors = [], browsers = [];
 try {
-  const ann = await person(s, 'Ann', true);
+  const ann = await person(s, 'Ann', true); for (const n of ['Ben', 'Cat', 'Dan']) await person(s, n);
   const send = ops => call(s, 'sync', { epoch: '', cursor: 0, now: Date.now(), ops: ops.map(o => ({ id: id(), made_at: Date.now(), base: 0, ...o })) }, ann);
   let made = Date.now() - 1e6;
   const list = async (name, ...texts) => { const l = id(); await send([{ type: 'list', target: l, create: true, set: { name }, made_at: made++ }, ...texts.map(text => ({ type: 'item', target: id(), create: true, list: l, set: { text }, made_at: made++ }))]); return l; };
@@ -71,6 +71,35 @@ try {
     await send([{ type: 'item', target: c0 = id(), create: true, list: jumps, set: { text: 'c0' }, made_at: 1e12 }]); await item('c0').waitFor(); await send([{ type: 'item', target: c0, set: { deleted: true } }]); await item('c0').waitFor({ state: 'detached' });
     await aim(item('c2'), whenMoved(item('c2'), () => send([{ type: 'item', target: c0, set: { deleted: false } }])), 'nor just as someone puts an item back', `c0,${all}`);
     await item('c2').click(); await p.waitForTimeout(1000); check(`${on}: a moment later it counts`, await settled(jumps, 'c0,c1,c2 done,c3,c4,c5') === 'c0,c1,c2 done,c3,c4,c5', await state(jumps));
+    // The message with Undo comes and goes by itself, over the items.
+    const hit = (x, y) => on === 'phone' ? p.touchscreen.tap(x, y) : p.mouse.click(x, y), undo = p.locator('#toast button');
+    const many = Array.from({ length: 14 }, (_, n) => `m${n}`), over = await list(`Over ${on}`, ...many), only = many.join().replace('m0', 'm0 done');
+    await go(over, item('m0')); await item('m0').click(); await undo.waitFor(); await p.waitForTimeout(1200); let b = await undo.boundingBox();
+    await p.waitForFunction(() => document.getElementById('toast').hidden); await hit(b.x + 6, b.y + b.height / 2); await p.waitForTimeout(1000);
+    check(`${on}: a tap on Undo just as it goes completes nothing under it`, await settled(over, only) === only, await state(over));
+    await item('m1').click(); await undo.waitFor(); await hit(b.x + b.width / 2, b.y + b.height / 2); await p.waitForTimeout(1000);
+    check(`${on}: a tap on an item just as Undo comes over it undoes nothing`, await settled(over, only.replace('m1', 'm1 done')) === only.replace('m1', 'm1 done'), await state(over));
+    await undo.click(); check(`${on}: a moment later Undo works`, await settled(over, only) === only, await state(over));
+    // Saving who sees a list can take a while, and people press again. The list that then comes is not touched.
+    await go(null, button(new RegExp(`^Over ${on}`))); await p.evaluate(h => { location.hash = h; }, `#/sharing/${over}`); await button('Save').waitFor(); await p.waitForTimeout(500);
+    await p.route('**/lists/share', async r => { await new Promise(f => setTimeout(f, 900)); await r.continue(); });
+    await p.evaluate(() => { window.came = false; addEventListener('hashchange', () => { window.came = true; }, { once: true }); });
+    b = await button('Save').boundingBox(); await hit(b.x + 30, b.y + b.height / 2); await p.waitForFunction(() => window.came); await hit(b.x + 30, b.y + b.height / 2); await p.waitForTimeout(1000);
+    check(`${on}: pressing Save again just as the list comes completes nothing in it`, await item('m1').isVisible() && await settled(over, only) === only, await state(over));
+    // A notice pushes the choices of who sees a list down: another one must not be chosen.
+    await p.evaluate(h => { location.hash = h; }, `#/sharing/${over}`); await button('Save').waitFor(); await p.getByRole('radio', { name: /^Chosen/ }).check(); await p.waitForTimeout(500);
+    const picked = () => p.locator('.pick').evaluateAll(l => l.filter(e => e.firstChild.checked).map(e => e.innerText.split('\n')[0]).join());
+    b = await p.locator('.names .pick').last().boundingBox();
+    await p.evaluate(list => new Promise(r => { const q = indexedDB.open('inklists', 1); q.onsuccess = () => { const t = q.result.transaction('waiting', 'readwrite'), i = () => crypto.randomUUID?.() ?? `${Math.random()}-lost-item`; t.objectStore('waiting').add({ id: i(), type: 'item', target: i(), create: true, list, set: { text: 'Rope' }, made_at: Date.now(), base: 0 }); t.oncomplete = () => { q.result.close(); r(); }; }; }), id());
+    await p.waitForFunction(() => !document.getElementById('lost').hidden); await hit(b.x + 60, b.y + b.height / 2); await p.waitForTimeout(300);
+    check(`${on}: a tap on a person just as a notice comes chooses nobody else`, await picked() === 'Chosen people', await picked());
+    await p.locator('#lost button').click(); await p.locator('#lost').waitFor({ state: 'hidden' }); await p.waitForTimeout(500); await hit(b.x + 60, b.y + b.height / 2); check(`${on}: and a moment later it counts`, await picked() === 'Chosen people,Dan', await picked());
+    p.once('dialog', d => d.accept()); await button('Back to list').click(); await p.waitForTimeout(500);
+    // Settings did not load: pressing Try again once more, while it loads, must not sign this device out.
+    await p.route('**/api/v1/devices', r => r.abort()); await p.evaluate(() => { location.hash = '#/settings'; }); await button('Try again').waitFor(); await p.waitForTimeout(500);
+    await p.unroute('**/api/v1/devices'); await p.route('**/api/v1/devices', async r => { await new Promise(f => setTimeout(f, 1500)); await r.continue(); });
+    b = await button('Try again').boundingBox(); for (const _ of [1, 2]) { await hit(b.x + 40, b.y + b.height / 2); await p.waitForTimeout(600); }
+    await p.waitForTimeout(2500); check(`${on}: Try again in Settings, pressed again, does not sign out`, await button('Sign out of this device').isVisible());
   }
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await Promise.all(browsers.map(b => b.close())); await s.stop(); }
