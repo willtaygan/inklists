@@ -2,12 +2,13 @@
 
 Shared lists for a household, on your own server. Works in the browser on phones and computers, and offline.
 
-- Several lists; add, edit, tick, undo, clear, and restore removed items for 30 days.
+- Several lists; add, edit, complete, undo, clear, and restore removed items for 30 days. Completed items move out of the way, and a
+  Show button brings them back into view.
 - Everyone's changes show up within a few seconds while a list is open.
 - Edits made offline are sent later and merged item by item.
 - People join with an invite link and choose their own password. A lost phone can be signed out.
 - One small PHP and SQLite app: no build step, no outside services, no tracking.
-- A documented API for other clients. An Android app for e-ink phones is planned.
+- A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, exists as a test version.
 
 Everyone on a server sees every list on it, so run one per household.
 

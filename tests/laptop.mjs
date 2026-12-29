@@ -21,7 +21,8 @@ try {
   check('the Lists page shows no stray words, and no iPhone tip', !/\b(null|undefined|false)\b|Home Screen/.test(words), words);
   await page.getByRole('button', { name: 'Hardware store' }).click();
   await page.getByRole('checkbox', { name: 'Wood glue' }).focus(); await page.keyboard.press('Space');
-  await page.locator('ul[aria-label=Ticked] [aria-label="Wood glue"]').waitFor(); check('Space ticks', true);
+  await page.getByRole('button', { name: 'Show completed' }).click();
+  await page.locator('ul[aria-label=Completed] [aria-label="Wood glue"]').waitFor(); check('Space completes', true);
   // What ticking looks like: a filled blue circle and a blue line through the words, and gray otherwise.
   const looks = t => page.evaluate(async t => {
     const tick = document.querySelector(`[role=checkbox][aria-label="${t}"]`), line = tick.closest('li').querySelector('.words span');

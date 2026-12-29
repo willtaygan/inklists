@@ -52,7 +52,8 @@ nothing and send the same edits, with the same ids, again later.
 - `made_at`: the phone's clock when the person did it. `base`: the stored `cursor` at that moment.
 - `set`: for an item any of `text` (1 to 500 characters), `done`, `deleted`; for a list `name` (1 to 80), `archived`.
 - New list or item: add `"create": true` and choose the id yourself (a UUID); an item also needs `"list"`.
-- "Clear ticked": one edit per ticked item, `"set": {"deleted": true}, "only_if_done": true`.
+- Completed items have `"done": true`. Keep them apart from the open ones; whether they are shown is up to each device and is not sent.
+- "Clear completed": one edit per completed item, `"set": {"deleted": true}, "only_if_done": true`.
 - Undo: the opposite `set`, plus `"undoes": "<id of the edit being undone>"`. Undoing a tick also brings the item back if someone has
   cleared it since; the phone sees that with the reply.
 

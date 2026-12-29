@@ -161,12 +161,13 @@ function paintLost() {
     h('p', {}, 'InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.'),
     h('ul', {}, all.map(({ type, set, about }) => {
       const name = set.text ?? set.name ?? about.text ?? (type === 'list' ? 'A list' : 'An item');
-      const what = [set.done && 'ticked', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
+      const what = [set.done && 'completed', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
       return h('li', {}, h('span', {}, `${name}${type === 'item' && about.list ? ` (${about.list})` : ''}${what}`));
     })),
     h('button', { class: 'main', onclick: () => store.forgetLost().then(() => tabs?.postMessage('changed')) }, 'OK')] : []));
 }
-const settling = new Set(); // just ticked here: stays put long enough to see the line drawn
+const settling = new Set(); // just completed here: stays put long enough to see the line, and until the tapping stops
+let settle;
 const statusLine = () => h('div', { id: 'status', role: 'status', hidden: true });
 function paintStatus() {
   const n = store.waiting.length, s = $('status');
@@ -321,17 +322,22 @@ function listScreen(id) {
     refresh = () => { paintStatus(); if (store.view().lists.has(id)) go(); };
     return paintStatus();
   }
-  const title = h('h1'), open = h('ul', { 'aria-label': 'To get' }), done = h('ul', { 'aria-label': 'Ticked' });
+  const title = h('h1'), open = h('ul', { 'aria-label': 'To get' }), done = h('ul', { 'aria-label': 'Completed' });
   const mine = () => [...store.view().items.values()].filter(i => i.list === id && !i.deleted).sort(byAge);
   const clear = h('button', { class: 'link', onclick: () => {
-    const ticked = mine().filter(i => i.done);
-    editWithUndo(`Cleared ${ticked.length} ${ticked.length === 1 ? 'item' : 'items'}`, ticked.map(i => ({ type: 'item', target: i.id, set: { deleted: true }, only_if_done: true })), { deleted: false });
-  } }, 'Clear ticked');
-  const ticked = h('section', {}, h('div', { class: 'bar' }, h('h2', {}, 'Ticked'), clear), done);
+    const all = mine().filter(i => i.done);
+    editWithUndo(`Cleared ${all.length} ${all.length === 1 ? 'item' : 'items'}`, all.map(i => ({ type: 'item', target: i.id, set: { deleted: true }, only_if_done: true })), { deleted: false });
+  } }, 'Clear completed');
+  // Each device remembers whether the completed items are shown.
+  const shown = () => localStorage.getItem('show-completed') === '1';
+  const count = h('h2'), box = h('div', { id: 'completed' }, done, clear), allDone = h('p', { class: 'soft' }, 'Everything here is completed.');
+  const flip = h('button', { class: 'link', 'aria-controls': 'completed', onclick: () => { localStorage.setItem('show-completed', shown() ? '0' : '1'); refresh(); } });
+  const bar = h('div', { class: 'bar' }, count, flip), completed = h('section', {}, bar, box);
+  bar.addEventListener('animationend', () => bar.classList.remove('news'));
   const note = h('p', { class: 'soft' }, 'This list is archived.');
   show(store.view().lists.get(id).name, h('div', { class: 'bar' }, back(), h('button', { class: 'link', onclick: () => listMenu(id) }, 'List options')),
-    title, statusLine(), note, open,
-    addRow('Add an item', 'Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), ticked);
+    title, statusLine(), note, open, allDone,
+    addRow('Add an item', 'Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), completed);
 
   const make = i => {
     const li = h('li', {}, h('button', { class: 'tick', role: 'checkbox', onclick: () => toggle(i.id) }), h('button', { class: 'words', onclick: () => editItem(i.id) }, h('span')));
@@ -351,8 +357,26 @@ function listScreen(id) {
     if (!i) return;
     if (i.done) return edit([{ type: 'item', target: itemId, set: { done: false } }]);
     settling.add(itemId);
-    setTimeout(() => { settling.delete(itemId); refresh(); }, 700);
-    return editWithUndo('Ticked', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
+    clearTimeout(settle);
+    settle = setTimeout(() => { settling.clear(); refresh(); }, 700);
+    return editWithUndo('Completed', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
+  }
+  // When items leave, the ones below move up. A tap in that instant was meant for what was there before, so it does nothing.
+  let moved = 0, from = 0;
+  open.addEventListener('click', e => {
+    if (e.detail && performance.now() - moved < 300 && [...open.children].indexOf(e.target.closest('li')) >= from) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+  /** Draw the items. If the one with the focus moves away, the next one gets it, so a keyboard can go on from there. */
+  function draw(staying, leaving) {
+    const li = document.activeElement?.closest('#screen li'), ul = li?.parentElement, ids = ul ? [...ul.children].map(x => x.dataset.id) : [];
+    const keep = new Set(staying.map(i => i.id)), first = [...open.children].findIndex(x => !keep.has(x.dataset.id));
+    if (first >= 0) { moved = performance.now(); from = first; }
+    patch(open, staying, make, update);
+    patch(done, leaving, make, update);
+    if (!li || li.isConnected) return;
+    const at = ids.indexOf(li.dataset.id), left = new Map([...ul.children].map(x => [x.dataset.id, x]));
+    const next = [...ids.slice(at + 1), ...ids.slice(0, at).reverse()].find(x => left.has(x));
+    return () => (next ? left.get(next).firstChild : completed.hidden ? open.firstChild?.firstChild : flip)?.focus({ preventScroll: true });
   }
   refresh = () => {
     paintStatus();
@@ -360,9 +384,15 @@ function listScreen(id) {
     if (!l) return go();
     title.textContent = l.name; note.hidden = !l.archived;
     const items = mine(), staying = i => !i.done || settling.has(i.id);
-    patch(open, items.filter(staying), make, update);
-    patch(done, items.filter(i => !staying(i)), make, update);
-    ticked.hidden = items.every(staying);
+    const leaving = items.filter(i => !staying(i)), show = shown();
+    if (!show && leaving.some(i => news.has(i.id))) bar.classList.add('news'); // someone else completed it, out of sight
+    const focus = draw(items.filter(staying), leaving);
+    count.textContent = `Completed (${leaving.length})`;
+    flip.textContent = show ? 'Hide' : 'Show';
+    flip.setAttribute('aria-label', `${flip.textContent} completed`); flip.setAttribute('aria-expanded', show);
+    completed.hidden = !leaving.length; box.hidden = !show;
+    allDone.hidden = show || !leaving.length || leaving.length < items.length;
+    focus?.();
   };
   refresh();
 }

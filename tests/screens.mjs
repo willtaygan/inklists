@@ -100,8 +100,10 @@ try {
   await ok('the list appears on the other phone by itself', () => robin.getByRole('button', { name: /Groceries 3 left/ }).click());
 
   const t0 = Date.now(); await item(robin, 'Milk').click();
+  await alex.getByRole('button', { name: 'Show completed' }).click(); // both keep it open from here on; completed.mjs tests the section itself
   await ok('a tick reaches the other phone in about 3 seconds', async () => { await ticked(alex, 'Milk'); check('…measured under 4.5 s', Date.now() - t0 < 4500, Date.now() - t0); });
   await alex.screenshot({ path: `${shots}/2-list.png`, fullPage: true });
+  await robin.getByRole('button', { name: 'Show completed' }).click();
   await ok('Undo unticks', async () => { await robin.getByRole('button', { name: 'Undo' }).click(); await ticked(robin, 'Milk', false); await ticked(alex, 'Milk', false); });
 
   await add(alex, '<img src=x onerror=alert(1)>');
@@ -146,8 +148,8 @@ try {
     await p.locator('#status').waitFor({ state: 'hidden' });
   });
 
-  await alex.getByRole('button', { name: 'Clear ticked' }).click();
-  await ok('Clear ticked removes them on both phones', async () => { for (const p of [alex, robin]) for (const t of ['Oat milk', 'Eggs']) await gone(item(p, t)); });
+  await alex.getByRole('button', { name: 'Clear completed' }).click();
+  await ok('Clear completed removes them on both phones', async () => { for (const p of [alex, robin]) for (const t of ['Oat milk', 'Eggs']) await gone(item(p, t)); });
   await alex.getByRole('button', { name: 'Undo' }).click();
   await ok('Undo brings them back ticked, on both', async () => { for (const p of [alex, robin]) for (const t of ['Oat milk', 'Eggs']) await ticked(p, t); });
 
