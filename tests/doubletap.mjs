@@ -1,4 +1,4 @@
-// Many people double-click everything. The second click must not land on what the first one opened or closed.
+// Many people double-click everything. The second click must not land on what the first one opened, closed or moved.
 import { webkit, chromium, devices } from 'playwright';
 import { startServer, person, call, check, finish, id } from './lib.mjs';
 
@@ -15,10 +15,10 @@ try {
     browsers.push(await kind.launch(options));
     const p = await (await browsers.at(-1).newContext({ ...view, baseURL: s.url })).newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
     await p.goto('/'); await p.getByLabel('Your name').fill('Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
-    // Two quick taps at one place, as a phone or a mouse sends them.
-    const twice = async (what, gap = 90) => {
+    // Two quick taps at one place, or more, as a phone or a mouse sends them.
+    const twice = async (what, gap = 90, taps = 2) => {
       const b = await what.boundingBox(), x = b.x + Math.min(b.width / 2, 120), y = b.y + b.height / 2;
-      if (on === 'phone') { await p.touchscreen.tap(x, y); await p.waitForTimeout(gap); await p.touchscreen.tap(x, y); } else { await p.mouse.move(x, y); for (const clickCount of [1, 2]) { await p.mouse.down({ clickCount }); await p.mouse.up({ clickCount }); await p.waitForTimeout(gap); } }
+      if (on === 'phone') { for (let i = 0; i < taps; i++) { await p.touchscreen.tap(x, y); await p.waitForTimeout(gap); } } else { await p.mouse.move(x, y); for (let clickCount = 1; clickCount <= taps; clickCount++) { await p.mouse.down({ clickCount }); await p.mouse.up({ clickCount }); await p.waitForTimeout(gap); } }
       await p.waitForTimeout(600);
     };
     const button = (name, exact = true) => p.getByRole('button', { name, exact }), item = t => p.getByRole('checkbox', { name: t, exact: true });
@@ -38,6 +38,18 @@ try {
     check(`${on}: Save completes nothing`, await settled(long, 'a1,b2,a3,a4,a5,a6,a7,a8') === 'a1,b2,a3,a4,a5,a6,a7,a8', await state(long));
     await item('a1').click(); await p.waitForTimeout(100); await item('a1').click(); await p.waitForTimeout(1200); // where nothing was opened or closed, both count
     check(`${on}: two taps on one item still complete it and take that back`, await settled(long, 'a1,b2,a3,a4,a5,a6,a7,a8') === 'a1,b2,a3,a4,a5,a6,a7,a8', await state(long));
+    // What moves into place under the finger is not touched either.
+    await p.getByLabel('Add an item').click(); check(`${on}: a tap in a box is no burst`, await p.getByLabel('Add an item').evaluate(e => e === document.activeElement));
+    await item('a7').click(); await item('a8').click(); await p.waitForTimeout(1200); await button('Show completed').click(); await p.waitForTimeout(600); await twice(item('a8'), 140);
+    check(`${on}: un-completing one item leaves the next one completed`, await settled(long, 'a1,b2,a3,a4,a5,a6,a7 done,a8') === 'a1,b2,a3,a4,a5,a6,a7 done,a8', await state(long));
+    await button('Hide completed').click();
+    for (const t of ['a3', 'a4']) { await button(`Edit ${t}`).click(); await p.waitForTimeout(500); await p.locator('dialog').getByRole('button', { name: 'Remove' }).click(); await item(t).waitFor({ state: 'detached' }); await p.waitForTimeout(500); }
+    await p.evaluate(h => { location.hash = h; }, `#/removed/${long}`); await button('Restore a4').waitFor(); await p.waitForTimeout(500); await twice(button('Restore a4'), 140);
+    check(`${on}: Restore restores one item`, await settled(long, 'a1,b2,a3 removed,a4,a5,a6,a7 done,a8') === 'a1,b2,a3 removed,a4,a5,a6,a7 done,a8', await state(long));
+    await send([{ type: 'list', target: long, set: { archived: true } }]); await go(long, button('Bring back')); await twice(button('Bring back'), 140);
+    check(`${on}: Bring back opens nothing`, !(await settled(long, 'a1,b2,a3 removed,a4,a5,a6,a7 done,a8')).includes('ARCHIVED') && !await p.locator('dialog').isVisible(), await state(long));
+    await go(short, item('Milk')); await twice(button('List settings'), 140, 3);
+    check(`${on}: three taps on List settings leave the menu open`, await p.locator('dialog').getByText('Archive list').isVisible() && await state(short) === 'Milk', await state(short));
   }
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await Promise.all(browsers.map(b => b.close())); await s.stop(); }

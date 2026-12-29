@@ -162,13 +162,18 @@ class InkLists : Application() {
     }
 
     // ---- Who sees a list. The server decides, so these need a signal. Both throw Refused, with words to show. ----
-    suspend fun sharing(list: String): Sharing {
+    /** One at a time, in the order they were asked: a slow Save must not land after a later one and win. */
+    private val asks = Mutex()
+    suspend fun sharing(list: String): Sharing = asks.withLock {
         syncNow() // the server has to know a list that was just made here
         if (problem.isNotEmpty()) throw Refused(0, "no_answer", if (problem == OFFLINE) NO_SIGNAL else "$problem. Try again later.")
-        return asking { server, token -> api.sharing(server, token, list) }
+        asking { server, token -> api.sharing(server, token, list) }
     }
-    /** Goes on if the person leaves the page meanwhile: the server may do it all the same, and then this phone has to hear of it. */
-    suspend fun share(list: String, with: JsonElement) = scope.async { asking { server, token -> api.share(server, token, list, with) }; syncNow() }.await()
+    /**
+     * Goes on if the person leaves the page meanwhile: the server may do it all the same, and then this phone has to hear of it.
+     * Returns whether this phone has heard since who sees the list; if not, its copy may still say the old thing.
+     */
+    suspend fun share(list: String, with: JsonElement): Boolean = scope.async { asks.withLock { asking { server, token -> api.share(server, token, list, with) }; syncNow(); problem.isEmpty() } }.await()
     private suspend fun <T> asking(call: suspend (String, String) -> T): T {
         val meta = store.view.value.meta
         if (!meta.signedIn) throw Refused(401, "signed_out", "You were signed out of InkLists.")

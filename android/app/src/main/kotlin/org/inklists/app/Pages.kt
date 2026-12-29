@@ -370,11 +370,11 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
     val others = s?.people?.filter { it.id != view.meta.me?.id } ?: emptyList()
     fun save() {
         val people = others.map { it.id }.filter { it in chosen }
-        if (with == "chosen" && people.isEmpty()) { error = Say("Tick at least one person, or choose Just me."); return }
+        if (with == "chosen" && people.isEmpty()) { error = Say("Choose at least one person, or Just me."); return }
         ask {
             sent = true
-            app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
-            nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(app.store.view.value.lists[id]?.shared ?: "me")[0]}." // as the server has it: a chosen person may be gone by now
+            val heard = app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
+            nav.backFrom(here); app.notice = if (heard) "Saved. Shared with: ${SHARED.getValue(app.store.view.value.lists[id]?.shared ?: "me")[0]}." else "Saved." // as the server has it: a chosen person may be gone by now
         }
     }
     val unsaved = if (sent) "Leave now? The change may already be saved. The end of the list shows who sees it." else if (s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })) "Leave without saving? Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
@@ -392,7 +392,8 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
             for (p in s.people) Words(p.name, bold = true)
             return@Page
         }
-        if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.isAdmin == true) "To invite someone, open InkLists in a web browser on a computer or another phone." else "Ask the person who runs your family’s InkLists to invite them.")
+        val invite = "To invite someone, open InkLists in a web browser on a computer or another phone."
+        if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.isAdmin == true) invite else "Ask the person who runs your family’s InkLists to invite them.")
         for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
             Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { if (!busy) with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 RadioButtonMMD(with == value, onClick = null)
@@ -406,6 +407,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
                 TextMMD(p.name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        if (others.isNotEmpty() && view.meta.me?.isAdmin == true) Words(invite)
     }
 }
 

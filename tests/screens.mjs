@@ -175,8 +175,11 @@ try {
     check(`nothing runs off the side (${n})`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
 
-  await alex.getByLabel('New list').fill('a' + '🎂'.repeat(80)); await alex.getByLabel('New list').press('Enter');
-  await ok('the box for a new list stops at 80, between characters', async () => { const t = await alex.getByRole('heading', { name: /^a🎂/ }).textContent(); if (t.length > 80 || !/^a(🎂)+$/u.test(t)) throw new Error(t); });
+  const cakes = 'a' + '🎂'.repeat(79), box = alex.getByLabel('New list'); // 80 characters, though a browser counts 159
+  await box.fill(cakes + '🎂'); await box.press('Enter');
+  check('a list name that is too long is refused in words, and kept', await box.evaluate(e => e.validationMessage) === 'That is 1 character too long. The most is 80.' && await box.inputValue() === cakes + '🎂');
+  await box.fill(cakes); await box.press('Enter');
+  await ok('80 characters fit, whole', () => alex.getByRole('heading', { name: cakes, exact: true }).waitFor());
   await alex.getByRole('button', { name: 'All lists' }).click();
 
   // An item added without a signal to a list that the restored copy does not have.

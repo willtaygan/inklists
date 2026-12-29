@@ -137,7 +137,7 @@ async function enter(request) {
 let toastTimer;
 function say(message, undo) {
   clearTimeout(toastTimer);
-  toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; uncovered(); await undo(); } }, 'Undo')] : []));
+  toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; await undo(); } }, 'Undo')] : []));
   toast.hidden = false;
   toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
 }
@@ -170,7 +170,7 @@ function paintLost() {
   const box = $('lost'), all = signedIn() ? store.lost() : [], now = JSON.stringify(all);
   if (now === painted) return; // nothing under a finger is replaced
   painted = now;
-  box.hidden = !all.length; uncovered();
+  box.hidden = !all.length;
   box.replaceChildren(...(all.length ? [h('h2', {}, 'Not saved'),
     h('p', {}, 'InkLists could not keep these changes. The list or item may be gone, or no longer shared with you. Add them again if you still need them.'),
     h('ul', {}, all.map(({ type, set, about }) => {
@@ -231,15 +231,15 @@ document.addEventListener('pointerup', e => {
 document.addEventListener('pointercancel', unpress); // it became a scroll
 addEventListener('blur', unpress);
 
-/** A double tap is one tap: the second must not land on what the first one opened, closed or uncovered. */
-let tapped = { at: -1000 }, changed = 0;
-const uncovered = () => { changed = performance.now(); };
+/** A double tap is one tap: a quick second one at the same place does nothing if something else is there by now, whatever moved,
+ *  opened or closed. Nor does a third: a burst is held against what its first tap was on. */
+let tapped = { at: -1000 };
+const thing = e => e?.closest('button, .pick') ?? e;
 document.addEventListener('click', e => {
   if (!e.detail) return; // from the keyboard
-  const was = tapped;
-  tapped = { at: performance.now(), x: e.clientX, y: e.clientY };
-  if (e.target.closest('.back')) return; // two steps back, in a hurry, are meant
-  if (changed >= was.at && tapped.at - was.at < 500 && Math.hypot(e.clientX - was.x, e.clientY - was.y) < 30) { e.stopPropagation(); e.preventDefault(); }
+  const { at, x, y, on } = tapped, burst = e.timeStamp - at < 500 && Math.hypot(e.clientX - x, e.clientY - y) < 30;
+  tapped = burst ? { at: e.timeStamp, x, y, on } : { at: e.timeStamp, x: e.clientX, y: e.clientY, on: thing(e.target) };
+  if (burst && !e.target.closest('.back') && thing(document.elementFromPoint(x, y)) !== on) { e.stopPropagation(); e.preventDefault(); } // two steps back, in a hurry, are meant
 }, true);
 
 /** Back first closes an open box, and asks before it drops a choice that was not saved. For that, those add a step
@@ -267,7 +267,7 @@ addEventListener('popstate', () => {
 });
 
 function go() {
-  drawnFor = whose(); drawnAt = location.hash; unsavedChoice = false; uncovered();
+  drawnFor = whose(); drawnAt = location.hash; unsavedChoice = false;
   if (dialog.open) dialog.close();
   toast.hidden = true;
   scrollTo(0, 0);
@@ -320,7 +320,7 @@ function form(onsubmit, button, ...fields) {
 }
 function signIn() {
   const n = unsaved(), me = store.meta.me;
-  show('', h('h1', {}, 'InkLists'), me && n ? h('p', {}, `${n} ${n === 1 ? 'change' : 'changes'} by ${me.name} ${n === 1 ? 'is' : 'are'} not saved yet. Sign in as ${me.name} to keep ${n === 1 ? 'it' : 'them'}.`) : null, form(
+  show('', h('h1', {}, 'InkLists'), me && n ? h('p', {}, `${n} ${n === 1 ? 'change' : 'changes'} by ${me.name} ${n === 1 ? 'is' : 'are'} not saved yet. Sign in as ${me.name} to keep ${n === 1 ? 'it' : 'them'}.`) : me ? h('p', {}, `${me.name} was signed out on this device.`) : null, form(
     async ({ name, password }) => enter(() => api('login', { name, password, device: deviceName() })), 'Sign in',
     h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
     passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
@@ -340,8 +340,10 @@ async function welcome(invite) {
   let name;
   try { ({ name } = await api('invite/check', { invite })); } catch (e) {
     if (location.hash !== here) return;
-    return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
-      e.status === 410 ? link(user() ? 'Open my lists' : 'Go to sign in', '#/') : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
+    const on = link('', '#/');
+    refresh = () => { const to = user() ? 'Open my lists' : 'Go to sign in'; if (on.textContent !== to) on.textContent = to; };
+    refresh();
+    return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message), e.status === 410 ? on : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
   }
   if (location.hash !== here) return; // left meanwhile
   const other = h('div', { class: 'hint' });
@@ -366,14 +368,20 @@ async function welcome(invite) {
     passwordBox('The same password again', { name: 'again', autocomplete: 'new-password' })));
 }
 
+/** Text that is too long is not cut off without a word: the browser says so by the box, and all of it stays there. */
+function limit(box, max) {
+  const check = () => { const over = [...tidy(box.value)].length - max; box.setCustomValidity(over > 0 ? `That is ${over} ${over === 1 ? 'character' : 'characters'} too long. The most is ${max}.` : ''); };
+  box.addEventListener('input', check);
+  return box;
+}
 function addRow(label, add, button = 'Add', max = 500) {
-  const input = h('input', { 'aria-label': label, placeholder: label, maxlength: max, enterkeyhint: 'done', autocomplete: 'off', autocapitalize: 'sentences' });
+  const input = limit(h('input', { 'aria-label': label, placeholder: label, enterkeyhint: 'done', autocomplete: 'off', autocapitalize: 'sentences' }), max);
   return h('form', { class: 'add', onsubmit: async e => {
     e.preventDefault();
     const text = tidy(input.value);
     if (!text) return;
     input.value = '';
-    try { await add(text); } catch { input.value = text; }
+    try { await add(text); } catch { input.value ||= text; } // unless the next one is being typed
     input.scrollIntoView({ block: 'nearest' });
   } }, input, h('button', { class: 'main', type: 'submit', onpointerdown: e => e.preventDefault() }, button));
 }
@@ -497,11 +505,11 @@ function listScreen(id) {
   fresh = null;
 }
 
-function ask(...parts) { addStep(); dialog.replaceChildren(...parts.filter(Boolean)); dialog.showModal(); uncovered(); }
-const close = () => { dialog.close(); uncovered(); };
+function ask(...parts) { addStep(); dialog.replaceChildren(...parts.filter(Boolean)); dialog.showModal(); }
+const close = () => dialog.close();
 dialog.addEventListener('click', e => { const box = dialog.querySelector('textarea'); if (e.target === dialog && box?.value === box?.defaultValue) close(); });
 function editBox(heading, value, max, save, ...others) {
-  const box = h('textarea', { name: 'text', rows: 2, maxlength: max, 'aria-label': heading, enterkeyhint: 'done' }, value);
+  const box = limit(h('textarea', { name: 'text', rows: 2, 'aria-label': heading, enterkeyhint: 'done' }, value), max);
   const f = h('form', { onsubmit: e => { e.preventDefault(); const t = tidy(box.value); close(); if (t && t !== value) save(t); } }, box,
     h('div', { class: 'bar' }, h('button', { class: 'main', type: 'submit' }, 'Save'), h('button', { type: 'button', class: 'link', onclick: close }, 'Cancel'), ...others));
   box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f.requestSubmit(); } });
@@ -628,10 +636,11 @@ async function settingsScreen(from) {
   const draw = act(async () => {
     const here = location.hash;
     const [{ devices }, people] = await Promise.all([api('devices'), me.is_admin ? api('people').then(r => r.people) : null]).catch(e => {
-      if (!drawn) rest.replaceChildren(h('button', { class: 'main', onclick: () => settingsScreen(from) }, 'Try again'));
-      throw e;
+      if (drawn || e.status === 401) throw e;
+      rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => settingsScreen(from) }, 'Try again'));
+      return [{}];
     });
-    if (location.hash !== here) return;
+    if (!devices || location.hash !== here) return;
     drawn = true;
     rest.replaceChildren(...(people ? [h('h2', {}, 'People'), h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),

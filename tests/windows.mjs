@@ -62,6 +62,29 @@ try {
     await press(p, 'Settings'); const box = p.getByLabel('Name of someone to invite'); await box.fill('Ben'); await press(p, 'Invite');
     await p.getByText('Someone already has that name.').waitFor(); must(await box.inputValue() === 'Ben', 'the box was emptied');
   });
+  await job('a refused name does not push out the next one being typed', async () => {
+    const box = p.getByLabel('Name of someone to invite'), free = await hold(p, 'people/add'); await press(p, 'Invite'); await box.fill('Quentin'); await free();
+    await p.getByText('Someone already has that name.').waitFor(); must(await box.inputValue() === 'Quentin', `the box holds “${await box.inputValue()}”`);
+  });
+  await job('Settings without an answer still say why after asking to sign out', async () => {
+    await p.route('**/api/v1/devices', r => r.abort()); await p.reload(); await p.getByRole('button', { name: 'Try again' }).waitFor();
+    await p.route('**/api/v1/logout', r => r.abort()); await press(p, 'Sign out of this device'); await p.waitForTimeout(500);
+    must(await p.getByText('There is no connection. Try again when you have a signal.').count() === 2, 'it does not say why'); // once for each
+    await p.unroute('**/api/v1/devices'); await p.unroute('**/api/v1/logout');
+  });
+  await job('what is pasted or typed is never cut off without a word', async () => {
+    const lines = Array.from({ length: 60 }, (_, n) => `Pasted thing ${n + 1}`).join(' '); // as a browser pastes 60 lines into a box of one line
+    await p.goto(`/#/list/${one}`); const box = p.getByLabel('Add an item'); await box.click(); await p.keyboard.insertText(lines); await box.press('Enter'); await p.waitForTimeout(300);
+    must(await box.inputValue() === lines, 'the end is gone'); must(await box.evaluate(e => e.validationMessage) === `That is ${lines.length - 500} characters too long. The most is 500.`, 'it does not say so');
+    await box.fill(lines.slice(0, 500)); await press(p, 'Add'); await p.getByRole('checkbox', { name: lines.slice(0, 500), exact: true }).waitFor();
+    await press(p, 'Edit Milk'); const edit = p.getByLabel('Edit item'); await edit.fill(''); await edit.click(); await p.keyboard.insertText(lines); await press(p, 'Save');
+    must(await edit.isVisible() && await edit.inputValue() === lines, 'the edit lost its end'); await press(p, 'Cancel');
+  });
+  await job('an invite that no longer works follows a sign-out in another window, and the sign-in page says who was signed out', async () => {
+    const link = inviteOf(admin(s.db, 'add-person', 'Fay')); admin(s.db, 'invite', 'Fay'); const old = await open(`/#invite=${link}`); await old.getByRole('button', { name: 'Open my lists' }).waitFor();
+    for (const d of (await call(s, 'devices', {}, ann)).devices.filter(d => d.person === 'Ann' && !d.this_device)) await call(s, 'devices/sign-out', { id: d.id }, ann);
+    await p.getByText('Ann was signed out on this device.').waitFor(); await old.getByRole('button', { name: 'Go to sign in' }).waitFor();
+  });
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await browser.close(); await s.stop(); }
 finish('windows');
