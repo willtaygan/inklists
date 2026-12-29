@@ -21,7 +21,7 @@ button { background: none; border: 0; padding: 0; min-height: 44px; cursor: poin
 :focus-visible { outline: 3px solid var(--pen); outline-offset: 2px; border-radius: 4px; }
 input, textarea { width: 100%; background: transparent; border: 0; border-bottom: 2px solid var(--pen); border-radius: 0; padding: .5rem 0; min-height: 44px; }
 input::placeholder { color: var(--soft); opacity: 1; }
-input:focus-visible, textarea:focus-visible { outline: 0; box-shadow: 0 2px 0 var(--pen); }
+input:focus-visible, textarea:focus-visible { outline: 0; border-radius: 0; box-shadow: 0 2px 0 var(--pen); }
 label { display: block; margin: 1rem 0; }
 .field { margin: 1rem 0; }
 .field label { margin: 0; }
@@ -29,7 +29,10 @@ label { display: block; margin: 1rem 0; }
 .pass input { padding-right: 52px; }
 .pass input::-ms-reveal { display: none; } /* Edge has an eye of its own */
 .eye { position: absolute; right: 0; top: 0; bottom: 0; width: 48px; display: grid; place-items: center; }
-.eye svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pencil { flex: none; width: 48px; min-height: 52px; display: grid; place-items: center; color: var(--soft); }
+.pencil svg { width: 22px; height: 22px; }
+.eye svg, .pencil svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.eye svg { width: 26px; height: 26px; }
 .eye[aria-label^=Show] .slash { display: none; }
 .soft { color: var(--soft); }
 .error { color: var(--warn); font-weight: 600; }
@@ -48,26 +51,29 @@ li { display: flex; align-items: center; border-bottom: 1px solid var(--rule); }
 .open { flex: 1; min-height: 60px; text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 1rem; font: 600 1.25rem/1.3 var(--head); overflow-wrap: anywhere; min-width: 0; }
 .open .soft { font: 1rem system-ui, sans-serif; white-space: nowrap; }
 
-.tick { flex: none; width: 48px; height: 52px; margin-left: -.5rem; display: grid; place-items: center; }
-.tick::before { content: ""; width: 24px; height: 24px; border: 2px solid var(--pen); border-radius: 50%; }
+/* The whole row completes an item; the pencil edits it. */
+.tick { flex: 1; min-width: 0; min-height: 52px; padding: .75rem 0 .75rem .25rem; display: flex; align-items: center; gap: .75rem; text-align: left; overflow-wrap: anywhere; }
+.tick::before { content: ""; flex: none; width: 24px; height: 24px; border: 2px solid var(--pen); border-radius: 50%; }
 .tick[aria-checked=true]::before { border-color: var(--done); background: var(--done); box-shadow: inset 0 0 0 4px var(--paper); }
 @media (forced-colors: active) { .tick[aria-checked=true]::before { forced-color-adjust: none; border-color: Highlight; background: Highlight; box-shadow: inset 0 0 0 4px Canvas; } }
 .words { flex: 1; text-align: left; min-height: 52px; padding: .75rem 0; overflow-wrap: anywhere; min-width: 0; }
-.words span { text-decoration-color: transparent; text-decoration-thickness: 2px; transition: text-decoration-color .3s ease-out; }
-.done .words { color: var(--soft); }
-.done .words span { text-decoration-line: line-through; text-decoration-color: var(--done); }
+.tick span { min-width: 0; text-decoration-color: transparent; text-decoration-thickness: 2px; transition: text-decoration-color .3s ease-out; }
+.done .tick { color: var(--soft); }
+.done .tick span { text-decoration-line: line-through; text-decoration-color: var(--done); }
 .news { animation: news 3s ease-out; }
 @keyframes news { 0%, 50% { background-color: var(--mark); } }
 .pick { display: flex; align-items: center; gap: .75rem; min-height: 52px; margin: 0; padding: .5rem 0; border-bottom: 1px solid var(--rule); cursor: pointer; }
 .pick input { flex: none; width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--done); }
 .pick input:focus-visible { box-shadow: none; outline: 3px solid var(--pen); }
 .pick span { min-width: 0; overflow-wrap: anywhere; }
-.pick small { display: block; }
+.pick small, .open small { display: block; }
+.open small.soft { font: 1rem/1.4 system-ui, sans-serif; white-space: normal; padding-bottom: .5rem; }
+.settings { width: 100%; margin-top: 2rem; border-top: 1px solid var(--rule); font: inherit; }
 .names { padding-left: 2.25rem; }
 form > .names + .error + .main { margin-top: 1.5rem; }
 .add { display: flex; gap: .75rem; align-items: center; padding: .5rem 0; }
 .add input { flex: 1; }
-@media (prefers-reduced-motion: reduce) { .words span { transition: none; } .news { animation-timing-function: step-end; } }
+@media (prefers-reduced-motion: reduce) { .tick span { transition: none; } .news { animation-timing-function: step-end; } }
 
 #lost { width: calc(100% - 1rem); max-width: 38rem; max-height: 60vh; overflow: auto; margin: calc(env(safe-area-inset-top) + .5rem) auto 0; padding: .75rem 1rem 1rem; border: 2px solid var(--warn); border-radius: 12px; }
 #lost h2 { margin: 0; color: var(--warn); }
@@ -79,7 +85,7 @@ form > .names + .error + .main { margin-top: 1.5rem; }
 #toast :focus-visible { outline-color: var(--paper); outline-offset: -4px; }
 dialog { background: var(--paper); color: var(--ink); border: 2px solid var(--pen); border-radius: 12px; width: calc(100% - 2rem); max-width: 30rem; padding: 1rem 1.25rem; margin-top: 12vh; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
-dialog h2 { margin-top: 0; }
+dialog h2 { margin: 0 0 .5rem; }
 dialog textarea { resize: none; field-sizing: content; }
 dialog .bar { margin-top: 1rem; gap: 1rem; flex-wrap: wrap; }
 .hint { border: 2px solid var(--pen); border-radius: 12px; padding: .5rem 1rem; margin: 1rem 0; }

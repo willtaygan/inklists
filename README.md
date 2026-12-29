@@ -2,7 +2,7 @@
 
 Shared lists for a household, on your own server. Works in the browser on phones and computers, and offline.
 
-- Several lists; add, edit, complete, undo, clear, and restore removed items for 30 days. Completed items move out of the way, and a
+- Several lists; add, edit, complete, undo, clear, archive, and restore removed items for 30 days. Tap an item to complete it, or its pencil to edit it. Completed items move out of the way, and a
   Show button brings them back into view.
 - Each list is shared with nobody, everyone, or the people its maker chose. New lists start private.
 - Everyone's changes show up within a few seconds while a list is open.
@@ -11,7 +11,7 @@ Shared lists for a household, on your own server. Works in the browser on phones
 - One small PHP and SQLite app: no build step, no outside services, no tracking.
 - A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, exists as a test version.
 
-**Who sees a list.** Its maker decides, under Shared with. The others can do everything else to it. If the maker is removed, an admin who
+**Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it. If the maker is removed, an admin who
 sees the list can change its sharing. Lists only the maker could see are then hidden, and come back if they are invited again under the same
 name, so give a different person a different name. Lists made before this was added stay shared with everyone. The app does not
 show an admin other people's private lists, but **whoever runs the server can read them** in the database and in every copy of it.
@@ -29,7 +29,7 @@ You need a server with Ubuntu 24.04, PHP 8.3 (`php8.3-fpm php8.3-sqlite3 php8.3-
    sudo bash inklists/deploy/go-live.sh lists.example.com YourName
    ```
 
-It prints your invite link. Invite everyone else from Settings. The installer adds one marked block to the Caddyfile, checks that
+It prints your invite link. Invite everyone else from Settings, and share lists with them. The installer adds one marked block to the Caddyfile, checks that
 your other sites answer as before, and puts the old file back if they do not. It lists any site it could not check. If your Caddyfile
 is a link, or uses values from the environment, it leaves that file alone and shows you the block to add yourself.
 

@@ -83,7 +83,7 @@ try {
 
   await alex.getByRole('button', { name: 'Settings' }).click();
   await alex.getByLabel('Name of someone to invite').fill('Robin');
-  await alex.getByRole('button', { name: 'Add' }).click();
+  await alex.getByRole('button', { name: 'Invite', exact: true }).click();
   const url = await alex.locator('dialog code').textContent();
   check('the invite link points at this site', url.startsWith(`${s.url}/#invite=`));
   await alex.getByRole('button', { name: 'Close' }).click();
@@ -156,17 +156,17 @@ try {
 
   await robin.getByRole('button', { name: 'Edit Bread' }).click(); await robin.getByRole('button', { name: 'Remove' }).click();
   await gone(item(robin, 'Bread'));
-  await robin.getByRole('button', { name: 'List options' }).click(); await robin.getByRole('button', { name: 'Removed items' }).click();
+  await robin.getByRole('button', { name: 'List settings' }).click(); await robin.getByRole('button', { name: 'Restore removed items' }).click();
   await robin.getByRole('button', { name: 'Restore Bread' }).click();
   await ok('a removed item can be restored', async () => { await robin.getByText('Nothing was removed').waitFor(); await item(alex, 'Bread').waitFor(); });
 
-  await alex.getByRole('button', { name: 'List options' }).click(); await alex.getByRole('button', { name: 'Rename' }).click();
+  await alex.getByRole('button', { name: 'List settings' }).click(); await alex.getByRole('button', { name: 'Rename list' }).click();
   await alex.getByLabel('Rename list').fill('Shopping'); await alex.getByLabel('Rename list').press('Enter');
   await ok('a list can be renamed', () => alex.getByRole('heading', { name: 'Shopping' }).waitFor());
-  await alex.getByRole('button', { name: 'List options' }).click(); await alex.getByRole('button', { name: 'Archive' }).click();
+  await alex.getByRole('button', { name: 'List settings' }).click(); await alex.getByRole('button', { name: 'Archive list' }).click();
   await ok('and archived', async () => { await gone(alex.getByRole('button', { name: /Shopping/ })); await alex.getByRole('button', { name: 'Archived lists' }).click(); });
   await alex.getByRole('button', { name: /Shopping/ }).click(); await alex.getByText('This list is archived.').waitFor();
-  await alex.getByRole('button', { name: 'List options' }).click(); await alex.getByRole('button', { name: 'Bring back' }).click();
+  await alex.getByRole('button', { name: 'List settings' }).click(); await alex.getByRole('button', { name: 'Bring back' }).click(); await alex.getByText('Brought back from archive').waitFor(); await alex.getByRole('button', { name: 'All lists' }).click();
   await ok('and brought back', () => alex.getByRole('button', { name: /Shopping/ }).waitFor());
 
   for (const [p, n] of [[alex, 'list screen'], [robin, 'removed screen']]) {
