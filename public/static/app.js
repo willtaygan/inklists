@@ -207,7 +207,29 @@ function show(title, ...parts) {
   document.title = title ? `${title} – InkLists` : 'InkLists';
   screen.replaceChildren(...parts.filter(p => p));
 }
-const back = (to = '#/', label = 'All lists') => h('button', { class: 'link', onclick: () => open(to) }, label);
+const link = (label, to) => h('button', { class: 'link', onclick: () => open(to) }, label);
+const back = (to = '#/', label = 'All lists') => h('button', { class: 'link back', onclick: () => open(to) }, label);
+
+/** What is under the finger lights up. Not at once, or it would flash whenever someone starts to scroll; and a tap that was
+ *  over before that still shows for a moment. */
+let pressed, soon;
+const unpress = () => { clearTimeout(soon); pressed?.classList.remove('pressed'); pressed = null; };
+document.addEventListener('pointerdown', e => {
+  unpress();
+  const b = e.button ? null : e.target.closest('button:enabled, .pick');
+  if (!b) return;
+  pressed = b.matches('.tick, li > .open') ? b.parentElement : b;
+  soon = setTimeout(() => pressed.classList.add('pressed'), 80);
+});
+document.addEventListener('pointerup', e => {
+  const b = pressed;
+  if (!b?.contains(document.elementFromPoint(e.clientX, e.clientY))) return unpress();
+  clearTimeout(soon);
+  b.classList.add('pressed');
+  soon = setTimeout(unpress, 120);
+});
+document.addEventListener('pointercancel', unpress); // it became a scroll
+addEventListener('blur', unpress);
 
 /** Back first closes an open box, and asks before it drops a choice that was not saved. For that, those add a step
  *  of their own to the browser's history. When it is no longer needed, the next page takes its place or Back skips it. */
@@ -306,10 +328,10 @@ async function welcome(invite) {
   let name;
   try { ({ name } = await api('invite/check', { invite })); } catch (e) {
     return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
-      e.status === 410 ? back('#/', me ? 'Open my lists' : 'Go to sign in') : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
+      e.status === 410 ? link(me ? 'Open my lists' : 'Go to sign in', '#/') : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
   }
   const other = me && me.toLowerCase() !== name.toLowerCase() && h('div', { class: 'hint' },
-    h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), back('#/', `Stay signed in as ${me}`));
+    h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/'));
   show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
     async ({ password, again }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
@@ -335,13 +357,13 @@ function addRow(label, add, button = 'Add', max = 500) {
 let fresh; // a list just made here: its page opens with the cursor in the box
 function listsScreen(archived) {
   const ul = h('ul'), empty = h('p', { class: 'soft' });
-  const more = h('button', { class: 'link', onclick: () => open('#/archived') }, 'Archived lists');
+  const more = link('Archived lists', '#/archived');
   const iosTab = !isApp && /iPhone|iPad/.test(navigator.userAgent) && !localStorage.getItem('hint-seen');
   const hint = iosTab && !archived && h('div', { class: 'hint' }, h('p', {}, h('strong', {}, 'Put InkLists on your Home Screen')),
     h('p', {}, 'Tap Safari’s Share button (the square with an arrow), then Add to Home Screen. Open it from there and sign in once more. It then works without a signal.'),
     h('button', { class: 'link', onclick: e => { localStorage.setItem('hint-seen', '1'); e.target.parentElement.remove(); } }, 'Got it'));
   show(archived ? 'Archived lists' : '',
-    h('div', { class: 'bar' }, archived ? back() : h('span', {}), h('button', { class: 'link', onclick: () => open('#/settings') }, 'Settings')),
+    h('div', { class: 'bar' }, archived ? back() : h('span', {}), link('Settings', '#/settings')),
     h('h1', {}, archived ? 'Archived lists' : 'Lists'), statusLine(), hint || null, ul, empty,
     ...(archived ? [] : [addRow('New list', async name => {
       const id = newId();
@@ -357,7 +379,7 @@ function listsScreen(archived) {
     empty.hidden = lists.length > 0;
     more.hidden = ![...v.lists.values()].some(l => l.archived);
     empty.textContent = archived ? 'No archived lists.' : more.hidden ? 'No lists yet. Name your first one below, like “Groceries”.' : 'No lists here. Look in Archived lists below, or name a new one.';
-    patch(ul, lists, l => h('li', {}, h('button', { class: 'open', onclick: () => open(`#/list/${l.id}`) }, h('span'), h('span', { class: 'soft' }))),
+    patch(ul, lists, l => h('li', {}, h('button', { class: 'open goes', onclick: () => open(`#/list/${l.id}`) }, h('span'), h('span', { class: 'soft' }))),
       (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id); a.textContent = l.name; b.textContent = n ? `${n} left` : n === 0 ? 'All done' : 'Empty'; });
   };
   refresh();
@@ -382,11 +404,11 @@ function listScreen(id) {
   const bar = h('div', { class: 'bar' }, count, flip), completed = h('section', {}, bar, box);
   bar.addEventListener('animationend', () => bar.classList.remove('news'));
   const note = h('div', { class: 'bar' }, h('p', { class: 'soft' }, 'This list is archived.'), h('button', { class: 'link', onclick: () => archive(id, false) }, 'Bring back'));
-  const who = h('button', { class: 'link soft', onclick: () => open(`#/sharing/${id}`) }), up = h('button', { class: 'link', onclick: () => open(store.view().lists.get(id)?.archived ? '#/archived' : '#/') });
+  const who = link('', `#/sharing/${id}`), up = h('button', { class: 'link back', onclick: () => open(store.view().lists.get(id)?.archived ? '#/archived' : '#/') });
   show('List', h('div', { class: 'bar' }, up),
     title, who, statusLine(), note, todo, allDone,
     addRow('Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), completed,
-    h('button', { class: 'open settings', onclick: () => listMenu(id) }, 'List settings'));
+    h('button', { class: 'open goes settings', onclick: () => listMenu(id) }, 'List settings'));
 
   const make = i => {
     const li = h('li', {}, h('button', { class: 'tick', role: 'checkbox', onclick: () => toggle(i.id) }, h('span')), h('button', { class: 'pencil', onclick: () => editItem(i.id) }, pencil()));
@@ -467,9 +489,9 @@ function editItem(id) {
   editBox('Edit item', i.text, 500, text => edit([{ type: 'item', target: id, set: { text } }]),
     h('button', { type: 'button', class: 'link danger', onclick: () => { close(); editWithUndo('Removed', [{ type: 'item', target: id, set: { deleted: true } }], { deleted: false }); } }, 'Remove'));
 }
-/** A menu: each choice with a line that says what it does. */
-const menu = (heading, ...choices) => ask(h('h2', {}, heading), h('ul', {}, choices.map(([name, about, work, danger]) => h('li', {},
-  h('button', { class: danger ? 'open danger' : 'open', onclick: () => { close(); work(); } }, h('span', {}, name, h('small', { class: 'soft' }, about)))))),
+/** A menu: each choice with a line that says what it does. @param kind 'goes' leads to another page, 'danger' cannot be undone */
+const menu = (heading, ...choices) => ask(h('h2', {}, heading), h('ul', {}, choices.map(([name, about, work, kind = '']) => h('li', {},
+  h('button', { class: `open ${kind}`, onclick: () => { close(); work(); } }, h('span', {}, name, h('small', { class: 'soft' }, about)))))),
 h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Close')));
 /** Archived for one is archived for all who see it. */
 async function archive(id, archived) {
@@ -481,8 +503,8 @@ function listMenu(id) {
   const l = store.view().lists.get(id), all = l.shared !== 'me';
   menu(l.name,
     ['Rename list', 'Everyone who sees it gets the new name.', () => editBox('Rename list', l.name, 80, name => edit([{ type: 'list', target: id, set: { name } }]))],
-    ['Shared with', SHARED[l.shared]?.[0] ?? 'See who can see this list.', () => open(`#/sharing/${id}`)],
-    ['Restore removed items', 'Items removed in the last 30 days.', () => open(`#/removed/${id}`)],
+    ['Shared with', SHARED[l.shared]?.[0] ?? 'See who can see this list.', () => open(`#/sharing/${id}`), 'goes'],
+    ['Restore removed items', 'Items removed in the last 30 days.', () => open(`#/removed/${id}`), 'goes'],
     l.archived ? ['Bring back from archive', all ? 'Puts it among the lists again, for everyone who sees it.' : 'Puts it among your lists again.', () => archive(id, false)]
       : ['Archive list', all ? 'Puts this list away for everyone who sees it. Nothing is deleted.' : 'Puts this list away. Nothing is deleted.', () => archive(id, true)]);
 }
@@ -597,7 +619,7 @@ async function settingsScreen(from) {
       act(async () => share(p, (await api('people/invite', { id: p.id })).invite))],
     ['Remove from InkLists', 'Signs them out everywhere. Lists they shared stay.', () => {
       if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
-    }, true]);
+    }, 'danger']);
   await draw();
 }
 
