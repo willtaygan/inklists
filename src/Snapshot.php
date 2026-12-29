@@ -83,9 +83,19 @@ final class Snapshot
                 throw new \RuntimeException("{$database}{$suffix} already exists; move it aside first");
             }
         }
-        $result = self::take($copy, $database, false, true);
-        Db::migrate($database);
-        Db::run(Db::open($database), 'UPDATE counter SET epoch = ?', [bin2hex(random_bytes(8))]);
+        // Made beside its place, so that a copy that cannot be used leaves nothing in the way of a good one.
+        $new = $database . '.new';
+        $clear = static fn() => array_map('unlink', array_filter(["{$new}", "{$new}-wal", "{$new}-shm", "{$new}.part", "{$new}.part-journal"], 'is_file'));
+        $clear();
+        try {
+            $result = self::take($copy, $new, false, true);
+            Db::migrate($new);
+            Db::run(Db::open($new), 'UPDATE counter SET epoch = ?', [bin2hex(random_bytes(8))]);
+        } catch (\Throwable $e) {
+            $clear();
+            throw new \RuntimeException("This copy cannot be used ({$e->getMessage()}). Nothing was put in place; try another copy");
+        }
+        rename($new, $database);
         return $result['counts'];
     }
 }

@@ -38,14 +38,23 @@ no 'it refuses a bad address' 'must look like' bash "$go" https://lists.home.tes
 no 'it refuses an unknown login' 'no login called' bash "$go" lists.home.test Alex nobody-here
 unpack damaged; echo x >> "$w/damaged/src/Db.php"
 no 'a damaged package is refused' 'does not match its checksums' bash "$w/damaged/deploy/go-live.sh" "${answers[@]}"
+phpdismod -v 8.3 -s cli mbstring; no 'a missing part of PHP is named' "PHP's mbstring is missing" bash "$go" "${answers[@]}"; phpenmod -v 8.3 -s cli mbstring
+# A first install that cannot finish leaves nothing that looks like lists, and an empty file from one that was cut off is no obstacle.
+unpack never; echo 'CREATE TABLE nonsense (' > "$w/never/migrations/002_bad.sql"; seal never "$(fake 9)"
+no 'a first install that fails is backed out' 'previous state is back' bash "$w/never/deploy/go-live.sh" "${answers[@]}"; same '…with no lists left half made' "$(ls -A /var/lib/inklists/data)" ''
+: > /var/lib/inklists/data/lists.sqlite; read_php=$(stat -c %y /run/php/php8.3-fpm.pid)
 no 'without a DNS record the website step stops' 'no DNS record yet' bash "$go" "${answers[@]}"
 same '…and Caddy is untouched' "$(h $cf)" "$first"
+ok '…and PHP has read the new file' $([[ $(stat -c %y /run/php/php8.3-fpm.pid) != "$read_php" ]] && echo 1 || echo 0); read_php=$(stat -c %y /run/php/php8.3-fpm.pid)
 echo '203.0.113.9 lists.home.test' >> /etc/hosts
 cp -p $cf "$w/cf"; mv $cf /etc/caddy/elsewhere; ln -s elsewhere $cf
 no 'a linked Caddyfile is left alone, and the block is shown' 'lists.home.test {' bash "$go" "${answers[@]}"; ok '…and stays a link' $([[ -L $cf ]] && echo 1 || echo 0)
 rm $cf; mv /etc/caddy/elsewhere $cf; printf '{$NAME} {\n}\n' >> $cf
 no 'so is one that uses values from the environment' 'only the Caddy service knows' bash "$go" "${answers[@]}"
-cp -p "$w/cf" $cf
+cp -p "$w/cf" $cf; printf 'https://lists.home.test {\n\trespond "an old site"\n}\n' >> $cf; systemctl reload caddy; sleep 2; old_site=$(h $cf)
+no 'an address where another site answers is not called done' 'another site already answers' env CADDY_SITE_WAIT=5 bash "$go" "${answers[@]}"; same '…and that site stays' "$(h $cf) $(curl -sk https://lists.home.test/ --resolve lists.home.test:443:127.0.0.1)" "$old_site an old site"
+cp -p "$w/cf" $cf; sed -i '1,/^{/s/^{/{\n\tadmin off/' $cf; no 'a Caddy that cannot reload is left alone' 'admin off' bash "$go" "${answers[@]}"
+cp -p "$w/cf" $cf; truncate -s -1 $cf; systemctl reload caddy; sleep 1    # and with no newline at the end
 out=$(bash "$go" "${answers[@]}" 2>&1); inv=${out##*#invite=}
 printf '127.0.0.1 localhost\n%s lists.home.test\n' "$(ip -o -4 addr show eth0 | awk '{sub("/.*","",$4);print $4}')" > /etc/hosts
 ok 'an address behind a router gets a note, not a refusal' $([[ $out == *'Note: '*'normal behind a router'*'Done (add)'* ]] && echo 1 || echo 0) "$out"
@@ -106,6 +115,7 @@ rm -f /etc/inklists.conf; no 'with the answers deleted too early it still says h
 t '…and the old address can still be taken out' bash "$w/real/deploy/caddy-site.sh" remove
 t 'moving back' bash "$go" "${answers[@]}"; same '…leaves the file as it was, and the lists' "$(h $cf) $(count)" "$c 41"
 t 'running go-live again is safe, without answers' bash "$go"; same '…and changes nothing' "$(h $cf) $(count)" "$c 41"
+same '…and leaves PHP, and so the other sites, running' "$(stat -c %y /run/php/php8.3-fpm.pid)" "$read_php"
 
 one=$(readlink /srv/inklists/current)
 unpack code; seal code "$(fake a)"

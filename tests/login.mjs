@@ -93,6 +93,14 @@ try {
   admin(db2, 'restore', `${off}/inklists-offsite.sqlite`);
   let refused = false; try { admin(db2, 'restore', `${off}/inklists-offsite.sqlite`); } catch { refused = true; }
   check('restore never overwrites a database', refused);
+  // A copy that cannot be used says so, and does not stand in the way of a good one.
+  const db4 = `${s.dir}/tried.sqlite`, newer = `${s.dir}/newer.sqlite`; writeFileSync(`${s.dir}/no-copy.sqlite`, 'not a database at all');
+  admin(newer, 'restore', `${off}/inklists-offsite.sqlite`); runPhp(`(new SQLite3(getenv('F')))->exec("INSERT INTO schema_meta VALUES (99, 'x')");`, { F: newer });
+  for (const bad of [`${s.dir}/no-copy.sqlite`, newer]) {
+    let said = ''; try { admin(db4, 'restore', bad); } catch (e) { said = e.stderr; }
+    check('a copy that cannot be used is refused in words', /This copy cannot be used/.test(said) && !existsSync(db4), said);
+  }
+  check('and then a good one can be restored', admin(db4, 'restore', `${off}/inklists-offsite.sqlite`).includes('"items":1'));
   check('a restored copy needs a new invite', admin(db2, 'people').includes('"joined":0'));
   check('and gives one', admin(db2, 'invite', 'alex').includes('#invite='));
   const db3 = `${s.dir}/restored-full.sqlite`;

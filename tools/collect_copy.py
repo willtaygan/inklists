@@ -70,10 +70,12 @@ def main() -> int:
                 if not args.from_folder:
                     fetch(work, args.server, args.key)
                 target = keep(*check(work, dt.datetime.now(dt.timezone.utc)), args.folder)
-            print(f'Saved {target}')
-            return 0
         except Exception as e:  # whatever went wrong, someone has to hear about it
             reason = (getattr(e, 'stderr', None) or str(e)).strip()
+        else:
+            sys.stdout.reconfigure(errors='replace')  # a folder's name may have letters this window cannot show
+            print(f'Saved {target}')
+            return 0
         if left:
             time.sleep(60)
     print(f'collect_copy: {reason}', file=sys.stderr)

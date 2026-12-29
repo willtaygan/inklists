@@ -9,6 +9,7 @@ sha256sum --quiet --strict -c SHA256SUMS || fail 'the package does not match its
 commit=$(cat COMMIT)
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'bad COMMIT file.'
 for t in php php-fpm8.3 python3 curl runuser; do command -v $t >/dev/null || fail "$t is missing."; done
+for m in mbstring pdo_sqlite sqlite3; do php -m | grep -xF $m >/dev/null || fail "PHP's $m is missing (Ubuntu's php8.3-mbstring and php8.3-sqlite3 have what it needs); nothing was changed."; done
 getent passwd caddy >/dev/null || fail 'the caddy user is missing.'
 [[ -e /etc/inklists.conf ]] || fail 'it is not set up yet; run go-live.sh.'
 # The login that may collect the copy without passwords. Without one, only root can.
@@ -40,7 +41,7 @@ at() { local file=$1; shift; INKLISTS_CODE=$rel INKLISTS_DB=$file bash "$rel/dep
 opens() { [[ $(INKLISTS_CODE=$1 INKLISTS_DB=$2 bash "$rel/deploy/inklists-admin" version 2>/dev/null) == current ]]; }
 # Moves a whole database, the main file last: until that one has moved, the lists still count as being at $1.
 move() { [[ -f $1 ]] || return 1; local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" || return 1; done; }
-drop() { rm -f -- "$1" "$1-wal" "$1-shm" "$1.part" "$1.part-journal"; }
+drop() { rm -f -- "$1" "$1-wal" "$1-shm" "$1.part" "$1.part-journal" "$1.new"*; }
 stopped=$var/data/stopped.sqlite; next=$var/data/next.sqlite; trial=$var/data/trial.sqlite
 readonly srv rel var db pool unit stopped next trial    # undo depends on these: nothing may stand in for them
 # While the lists are set aside, an empty folder holds their place: nothing can then start empty lists there, not even
@@ -56,6 +57,8 @@ put_back() {
     else { [[ ! -f $db ]] || move $db "$aside"; } && move $stopped $db; fi
 }
 in_use() { [[ -n $old && -f $db ]] && opens "$old" $db && echo yes || echo no; }
+# An empty file from a first install that was cut off holds no lists.
+[[ -n $old || ! -f $db || -s $db || -s $db-wal ]] || drop $db
 # An upgrade that was cut off (power, kill -9) may have left the lists set aside. A live file that the release in use
 # can open may hold newer edits, so it stays; so does one with no release at all, because it was finished before it was
 # moved there. Any other live file was never in use.
@@ -65,7 +68,7 @@ put_back "$kept" && unblock || fail "the lists were set aside by an upgrade that
 before=$var/private/before-$stamp.sqlite; upgrade=0
 if [[ -f $db ]]; then
     # Try this release on a copy first, so a release that cannot open the database never goes live.
-    at $db copy "$before" >/dev/null
+    at $db copy "$before" >/dev/null || { drop "$before"; fail 'could not copy the lists first (is the disk full?); nothing was changed.'; }
     drop $trial
     at $trial restore "$before" >/dev/null || { drop $trial; fail 'this release cannot open the current database; nothing was changed.'; }
     drop $trial
@@ -82,8 +85,10 @@ undo() {
     drop $next
     local result='the previous state is back.'
     put_back "$(in_use)" && unblock || result="the lists are safe in $var/data, but not in use. Run this again."
-    if [[ -n $pool_was ]]; then cp -p "$pool_was" $pool; else rm -f $pool; fi
-    php-fpm8.3 -t 2>/dev/null && systemctl reload php8.3-fpm
+    if [[ -z $pool_was ]] || ! cmp -s "$pool_was" $pool; then
+        if [[ -n $pool_was ]]; then cp -p "$pool_was" $pool; else rm -f $pool; fi
+        php-fpm8.3 -t 2>/dev/null && systemctl reload php8.3-fpm
+    fi
     fail "that did not work; $result"
 }
 # Its error names the file at fault, which may be another site's.
@@ -106,12 +111,16 @@ if (( upgrade )); then
     [[ -s $next ]]
     unblock
     move $next $db
-else
-    at $db migrate
+elif [[ ! -f $db ]]; then    # made beside its place, so that the file there is never half made
+    drop $next
+    at $next migrate
+    [[ -s $next ]]
+    move $next $db
 fi
-install -m 0644 "$rel/deploy/fpm-pool.conf" $pool
+cmp -s "$rel/deploy/fpm-pool.conf" $pool || install -m 0644 "$rel/deploy/fpm-pool.conf" $pool
 fpm_ok
-systemctl reload-or-restart php8.3-fpm
+# A reload cuts off the pages that other PHP sites are making right then, so only if PHP has not read this file yet.
+if [[ ! -S /run/php/inklists.sock || $pool -nt /run/php/php8.3-fpm.pid ]]; then systemctl reload-or-restart php8.3-fpm; fi
 for i in 1 2 3 4 5 6 7 8 9 10; do [[ ! -S /run/php/inklists.sock ]] || break; sleep 1; done
 python3 -I "$rel/deploy/fpm-check.py" "$rel/public"
 trap '' HUP INT TERM

@@ -32,7 +32,8 @@ You need a server with Ubuntu 24.04, PHP 8.3 (`php8.3-fpm php8.3-sqlite3 php8.3-
 
 It prints your invite link. Invite everyone else from Settings, and share lists with them. The installer adds one marked block to the Caddyfile, checks that
 your other sites answer as before, and puts the old file back if they do not. It lists any site it could not check. If your Caddyfile
-is a link, or uses values from the environment, it leaves that file alone and shows you the block to add yourself.
+is a link, or uses values from the environment, it leaves that file alone and shows you the block to add yourself. The first install
+reloads PHP, which can interrupt a page that another PHP site is making at that moment.
 
 **On an iPhone:** open the link in Safari, choose a password, then Share, Add to Home Screen. Sign in once more there.
 
@@ -61,6 +62,8 @@ sudo bash -c 'd=/root/lists-before-restore-$(date +%F-%H%M%S) && mkdir -m 700 "$
 sudo install -o inklists -g inklists -m 600 THE-COPY.sqlite /var/lib/inklists/data/copy.sqlite
 sudo inklists-admin restore /var/lib/inklists/data/copy.sqlite
 ```
+
+If it refuses the copy, do all three steps again with another one. Your lists from before are in `/root/lists-before-restore-…`.
 
 Everyone has to sign in again. A restored copy also brings back people you removed, passwords changed and who saw each list when
 it was made: check Settings, remove whoever should not be there, and send new invites. Everyone should check "Shared with" on

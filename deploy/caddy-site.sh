@@ -70,9 +70,7 @@ if op == 'add':
     if f'\n{host} {{' in '\n' + text:
         sys.exit(f'caddy-site: the Caddyfile already has a site for {host}, without the InkLists marker lines; nothing changed.\n'
                  f'If that is the InkLists block, put "{first}" on a line above it and "{last}" on a line below it.')
-    if not text.endswith('\n'):
-        sys.exit('caddy-site: the Caddyfile does not end with a newline; nothing changed.')
-    result = text + '\n' + block
+    result = text + ('' if text.endswith('\n') else '\n') + '\n' + block
 else:
     if text.count(first) != 1 or text.count(last) != 1:
         sys.exit('caddy-site: the marked block is not there exactly once; nothing changed.')
@@ -103,7 +101,8 @@ adapt "$new" --validate >/dev/null || { cat "$err" >&2; fail "$(caddy version | 
 
 # The reload would also bring in edits that someone made to the file but did not load yet. Those are theirs to load.
 was=$(adapt "$back") || { cat "$err" >&2; fail 'Caddy cannot read the present file; nothing changed.'; }
-admin=$(python3 -I -c 'import json, sys; print((json.load(sys.stdin) or {}).get("admin", {}).get("listen", "localhost:2019"))' <<<"$was")
+admin=$(python3 -I -c 'import json, sys; a = (json.load(sys.stdin) or {}).get("admin", {}); print("off" if a.get("disabled") else a.get("listen", "localhost:2019"))' <<<"$was")
+[[ $admin != off ]] || by_hand 'this Caddyfile has "admin off", so Caddy cannot load a changed file while it runs; nothing changed. Restart Caddy instead of reloading it.'
 if ! running=$(curl -sf --max-time 10 "http://$admin/config/"); then echo 'Note: could not ask Caddy whether it already runs the present Caddyfile.'
 elif ! python3 -I -c 'import json, sys; a, b = map(json.loads, sys.stdin.read().split("\0")); sys.exit(a != b)' < <(printf '%s\0%s' "$was" "$running"); then
     by_hand 'Caddy is not running what is in the Caddyfile, so a reload would change more than InkLists; nothing changed. If someone edited the file, load those edits, check your sites and try again. If imported files use values only the Caddy service knows, or sites were set up another way:'
@@ -138,15 +137,17 @@ cp -p -- "$back" "$copy"
 ours_sum=$(sha256sum < "$new"); ours_sum=${ours_sum%% *}
 
 ok() {  # the certificate for a new site can take a minute
-    local after code end=$((SECONDS + ${CADDY_SITE_WAIT:-90}))
+    local after code page='' end=$((SECONDS + ${CADDY_SITE_WAIT:-90}))
     while :; do
         after=$(answers)
         code=$(answer https "$host" --no-insecure)
-        [[ $after != "$before" ]] || [[ $op != remove && $code != 200* ]] || return 0
+        [[ $op == remove ]] || page=$(curl -s --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host/") || true
+        [[ $after != "$before" ]] || [[ $op != remove && $page != *'<title>InkLists'* ]] || return 0
         (( SECONDS < end )) || break
         sleep 2
     done
     printf 'before:\n%s\nafter:\n%s\n%s: %s\n' "$before" "$after" "$host" "$code" >&2
+    [[ $op == remove || $code != 200* ]] || echo "caddy-site: another site already answers at $host, not InkLists. Take that address out of the Caddyfile first, or use another one." >&2
     return 1
 }
 cmp -s -- $live "$back" || fail 'someone else changed the Caddyfile meanwhile; nothing changed. Try again.'
