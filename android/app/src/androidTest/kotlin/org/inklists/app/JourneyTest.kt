@@ -76,7 +76,7 @@ class JourneyTest {
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
         // Private at first, and shared at once, before the server can have heard of it by itself.
         see("Only you can see this list."); shot("25-only-you"); press("Share"); see("Nobody else sees this list."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected(); phone.onNode(isToggleable()).assertDoesNotExist()
-        press("Chosen people"); press("Save"); see("Tick at least one person, or choose Just me."); tick("B"); shot("26-shared-with")
+        press("Chosen people"); press("Save"); see("Choose at least one person, or Just me."); tick("B"); shot("26-shared-with")
         // Leaving asks first, with either Back, and staying keeps the choice.
         back(); see("Leave without saving? Who sees this list stays as it was."); shot("29-leave"); press("Stay"); box("B").assertIsOn(); press("Cancel"); see("Leave without saving?"); back(); box("B").assertIsOn(); press("Save"); see("Saved. Shared with: Chosen people."); onList(); phone.onNodeWithText("Only you", substring = true).assertDoesNotExist(); see("Shared with chosen people")
         press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); onList()
@@ -126,6 +126,16 @@ class JourneyTest {
         // Without an answer nobody knows whether it was saved, so leaving does not claim that nothing changed.
         press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list")
         back(); see("Offline. Showing what this phone last saw."); signal(true); Thread.sleep(3000)
+    }
+    /** Sharing with everyone takes 3 seconds to arrive here, and after sharing with chosen people the next sync fails: see test-phone.mjs. */
+    @Test fun step2c_slowSharing() {
+        // A first Save still on its way, left with Back and Stay, and then another choice: the last one is what counts.
+        press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); press("Just me"); press("Save"); see("Saved. Shared with: Just me.")
+        press("Shared with"); see("Also people who join later."); press("Everyone"); press("Save"); back(); see("Leave now?"); press("Stay"); press("Just me"); press("Save"); see("Saved. Shared with: Just me.")
+        Thread.sleep(4000); press("Shared with"); see("Also people who join later."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected()
+        // Saved, but this phone could not hear who sees it now: it does not name the old choice.
+        press("Chosen people"); tick("B"); press("Save"); see("Saved."); phone.onNodeWithText("Saved. Shared with", substring = true).assertDoesNotExist()
+        press("Shared with"); see("Also people who join later."); box("B").assertIsOn(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {

@@ -2,6 +2,7 @@
 // It clears the InkLists app on that emulator, so it refuses to run on a real phone.
 import { execFile } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { call, id } from '../tests/lib.mjs';
@@ -29,11 +30,26 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
       await wait(500);
     }
   };
+  // The phone reaches the server through here. When `slow`: sharing with everyone takes 3 seconds to get there, and after sharing with
+  // chosen people the server is busy for the next sync.
+  let slow = false, busy = false;
+  const road = createServer(async (q, a) => {
+    let body = ''; for await (const part of q) body += part;
+    if (slow && q.url.endsWith('/lists/share') && body.includes('"everyone"')) await wait(3000);
+    if (busy && q.url.endsWith('/sync')) { busy = false; a.writeHead(503, { 'Content-Type': 'application/json' }); return a.end('{"ok":false,"error":"busy","message":"InkLists is busy."}'); }
+    try {
+      const { host, connection, 'content-length': _, 'accept-encoding': __, ...headers } = q.headers;
+      const r = await fetch(server.url + q.url, { method: q.method, headers, ...(body ? { body } : {}) }), text = await r.text();
+      if (slow && q.url.endsWith('/lists/share') && body.includes('[')) busy = true;
+      a.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') ?? 'text/plain' }); a.end(text);
+    } catch { a.destroy(); }
+  });
+  await new Promise(up => road.listen(0, '127.0.0.1', up));
   const failed = [];
   const ok = (what, good) => { console.log(`${good ? 'ok   ' : 'FAIL '} ${what}`); if (!good) failed.push(what); return good; };
   const instrument = async (what, tests) => {
     await adb('shell', 'am', 'force-stop', APP); // every step starts the app afresh
-    const r = await adb('shell', 'am', 'instrument', '-w', '-e', 'class', `${CODE}.${what}`, '-e', 'server', `http://10.0.2.2:${server.port}`, '-e', 'invite', invite, `${APP}.test/androidx.test.runner.AndroidJUnitRunner`);
+    const r = await adb('shell', 'am', 'instrument', '-w', '-e', 'class', `${CODE}.${what}`, '-e', 'server', `http://10.0.2.2:${road.address().port}`, '-e', 'invite', invite, `${APP}.test/androidx.test.runner.AndroidJUnitRunner`);
     if (!ok(what, r.includes(`OK (${tests} test`))) { console.log(r.slice(0, 3000)); throw new Error('stopped at the first failed step'); }
   };
   const step = name => instrument(`JourneyTest#${name}`, 1);
@@ -66,6 +82,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     await step('step2_newLabels');
     ok('server: Milk was restored', await has('Milk', { deleted: false }));
     await step('step2a_sharing');
+    slow = true; await step('step2c_slowSharing'); slow = false;
     await step('step2b_jobs');
     await signal(false);
     await step('step3_offlineEdits');
@@ -101,7 +118,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     await signal(true);
     await step('step11_signInDamaged');
   } catch (e) { ok(e.message, false); } finally {
-    await signal(true).catch(() => {});
+    await signal(true).catch(() => {}); road.close(); road.closeAllConnections();
     const shots = join(here, 'build', 'screens'); mkdirSync(shots, { recursive: true });
     const names = (await adb('shell', 'run-as', APP, 'ls', 'files').catch(() => '')).match(/[\w-]+\.png/g) ?? [];
     await Promise.all(names.map(async n => writeFileSync(join(shots, n), await out('exec-out', 'run-as', APP, 'cat', `files/${n}`))));
