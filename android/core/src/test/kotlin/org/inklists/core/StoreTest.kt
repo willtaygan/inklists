@@ -157,6 +157,17 @@ class StoreTest {
         assertTrue(store.undo(first.undo)); assertFalse(store.view.value.items.getValue(c.target).deleted)
     }
 
+    @Test fun `an undo that changes nothing says so`() = go {
+        val c = add("Milk"); store.edit(listOf(c)); fun done(on: Boolean) = Change("item", c.target, mapOf("done" to JsonPrimitive(on)))
+        val undo = store.edit(listOf(done(true))).undo; store.edit(listOf(done(false)))
+        assertFalse(store.undo(undo)); assertEquals(3, store.view.value.waiting)
+    }
+
+    @Test fun `text that is the same once tidied is not an edit`() = go {
+        val c = add("Milk"); store.edit(listOf(c))
+        assertTrue(store.edit(listOf(Change("item", c.target, mapOf("text" to JsonPrimitive(" Milk  "))))).ops.isEmpty()); assertEquals(1, store.view.value.waiting)
+    }
+
     @Test fun `signing out keeps edits made after the person agreed to lose the others`() = go {
         store.edit(listOf(add("one"))); store.edit(listOf(add("late")))
         store.leave(1); assertEquals(2, store.view.value.waiting); assertFalse(store.view.value.meta.signedIn)

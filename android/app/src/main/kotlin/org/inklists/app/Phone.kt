@@ -79,13 +79,13 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
             helper.close()
             if (!aside.exists()) { File("$file-journal").renameTo(File("$aside-journal")); check(file.renameTo(aside)) } else SQLiteDatabase.deleteDatabase(file)
         }
-        var meta = Meta(); val edits = mutableListOf<Pair<Long, Kept>>(); var whole = false
+        var meta = Meta(); val edits = mutableListOf<Pair<Long, Kept>>(); var whole = false; var skipped = false
         withContext(Dispatchers.IO) {
             try {
                 SQLiteDatabase.openDatabase(aside.path, null, SQLiteDatabase.OPEN_READWRITE, {}).use { db ->
                     db.all("meta", Meta.serializer()).firstOrNull()?.let { meta = it.second }
-                    db.rawQuery("SELECT id, row FROM waiting ORDER BY rowid", null).use { c -> while (c.moveToNext()) edits += c.getLong(0) to json.decodeFromString(Kept.serializer(), c.getString(1)) }
-                    whole = meta.me != null || edits.isEmpty()
+                    db.rawQuery("SELECT id, row FROM waiting ORDER BY rowid", null).use { c -> while (c.moveToNext()) try { edits += c.getLong(0) to json.decodeFromString(Kept.serializer(), c.getString(1)) } catch (_: IllegalArgumentException) { skipped = true } }
+                    whole = !skipped && (meta.me != null || edits.isEmpty())
                 }
             } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
         }

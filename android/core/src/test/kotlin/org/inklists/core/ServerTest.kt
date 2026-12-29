@@ -126,6 +126,21 @@ class ServerTest {
         assertTrue((runCatching { api.sync(url, dee.token, ask) }.exceptionOrNull() as Refused).signedOut)
     }
 
+    @Test fun `a reply with something else where words should be is not InkLists`() = runBlocking {
+        var body = ""
+        val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        fake.createContext("/api") { x -> x.requestBody.readBytes(); val b = body.toByteArray(); x.sendResponseHeaders(200, b.size.toLong()); x.responseBody.use { it.write(b) } }
+        fake.start()
+        try {
+            val at = "http://127.0.0.1:${fake.address.port}"
+            for (odd in listOf("null", "5", "{}", "[]")) {
+                body = """{"ok":true,"name":$odd,"token":$odd,"person":{"id":"p","name":"A"}}"""
+                for (e in listOf(runCatching { api.checkInvite(Invite(at, "x")) }, runCatching { api.login(at, "A", "x") }).map { it.exceptionOrNull() })
+                    assertEquals(odd, "not_inklists", (e as? Refused ?: throw AssertionError("$odd: $e")).error)
+            }
+        } finally { fake.stop(0) }
+    }
+
     @Test fun `a wifi sign-in page or a redirect is not InkLists`() = runBlocking {
         var status = 200; var followed = false
         val fake = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

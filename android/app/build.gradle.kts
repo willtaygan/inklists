@@ -11,8 +11,8 @@ android {
         applicationId = "io.github.willtaygan.inklists" // for good: Android sees another id as another app
         minSdk = 31 // the Kompakt runs Android 12
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

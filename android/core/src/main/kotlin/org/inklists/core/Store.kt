@@ -118,7 +118,7 @@ class Store(
     suspend fun edit(changes: List<Change>): Edited = copy.withLock {
         val before = shown.value
         val at = clock()
-        val ops = changes.filter { it.create || !alreadySo(it, before) }.map { Op(newId(), it.type, it.target, it.set.mapValues { (k, v) -> checked(k, v) }, at.wall, saved.meta.cursor, it.create, it.list, it.onlyIfDone, it.undoes) }
+        val ops = changes.map { it.copy(set = it.set.mapValues { (k, v) -> checked(k, v) }) }.filter { it.create || !alreadySo(it, before) }.map { Op(newId(), it.type, it.target, it.set, at.wall, saved.meta.cursor, it.create, it.list, it.onlyIfDone, it.undoes) }
         if (ops.isEmpty()) return@withLock Edited(ops, emptyList())
         val rows = storage.add(ops.map { Kept(it, at.up, at.boot) })
         take(Saved(saved.meta, saved.lists, saved.items, saved.waiting + rows))
@@ -160,8 +160,7 @@ class Store(
             val row = v.items[c.target]
             row != null && !(c.set["deleted"] == JsonPrimitive(true) && row.changedBy != null && row.changedBy != v.meta.me?.id)
         }
-        if (still.isNotEmpty()) edit(still)
-        return still.isNotEmpty()
+        return still.isNotEmpty() && edit(still).ops.isNotEmpty()
     }
     private fun takesBackAnAdd(op: Op) = op.type == "item" && op.undoes != null && op.set["deleted"] == JsonPrimitive(true)
     private fun changedByOthers(id: String) = saved.items.any { it.id == id && it.changedBy != null && it.changedBy != saved.meta.me?.id }

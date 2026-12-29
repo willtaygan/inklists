@@ -64,6 +64,13 @@ class StorageTest {
         s.add(listOf(edit(2))); assertEquals(1, s.read().waiting.size); s.close()
     }
 
+    @Test fun savesTheEditsAroundOneThatCannotBeRead() = runBlocking {
+        val s = SqliteStorage(context, name).apply { add(listOf(edit(1), edit(2), edit(3))); commit(false, emptyList(), emptyList(), emptyList(), meta, false) }
+        s.tx { execSQL("UPDATE waiting SET row = '{half' WHERE id = 2") }
+        assertEquals(listOf(edit(1, base = 0), edit(3, base = 0)), s.read().waiting.map { it.kept })
+        assertTrue("and says one is gone", s.lost); assertEquals("Ann", s.read().meta.me?.name); s.close()
+    }
+
     @Test fun signsInAndOutOnADamagedFile() = runBlocking {
         for (keep in listOf(true, false)) {
             clean()

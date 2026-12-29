@@ -7,11 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { startServer, person, admin, inviteOf, root } from '../tests/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const run = (cmd, args, env = {}) => new Promise(done => {
+const run = (cmd, args, env = {}) => new Promise((done, failed) => {
   // Windows can only start a .bat through a shell.
   const o = { cwd: here, env: { ...process.env, ...env }, stdio: 'inherit' };
   const c = cmd.endsWith('.bat') ? spawn([cmd, ...args].map(a => `"${a}"`).join(' '), { ...o, shell: true }) : spawn(cmd, args, o);
-  c.once('exit', done);
+  c.once('error', failed); // it could not be started
+  c.once('exit', (code, signal) => { if (signal) console.log(`stopped by ${signal}`); done(code ?? 1); }); // stopped by a signal, there is no code: that is no pass
 });
 const gradle = join(here, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
 

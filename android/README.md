@@ -8,11 +8,11 @@ changes when there is one. It talks only to the InkLists server whose address yo
 
 ## Build and test
 
-You need JDK 17 (`JAVA_HOME`), the Android SDK with platform 35 (`ANDROID_HOME`), Node and PHP 8.3.
+You need JDK 17 (`JAVA_HOME`), the Android SDK with platform 35 (`ANDROID_HOME`), Node and PHP 8.3. Run these from the top folder of the repository.
 
 | | |
 |---|---|
-| Build a test app | `./gradlew :app:assembleDebug`, then `app/build/outputs/apk/debug/app-debug.apk` |
+| Build a test app | `(cd android && ./gradlew :app:assembleDebug)`, then `android/app/build/outputs/apk/debug/app-debug.apk` |
 | Test syncing, on this computer | `node android/test.mjs` |
 | Test the whole app | `node android/test.mjs phone`, with an Android 12 emulator running (480 x 800, density 240) |
 

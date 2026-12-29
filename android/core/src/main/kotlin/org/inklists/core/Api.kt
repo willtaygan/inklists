@@ -51,7 +51,7 @@ class Api(private val device: String, private val timeoutMs: Int = 15_000) {
         read { json.decodeFromJsonElement(call(server, "sync", json.encodeToJsonElement(request).jsonObject, token)) }
 
     private fun signedIn(r: JsonObject) = SignedIn(text(r, "token"), read { json.decodeFromJsonElement(r.getValue("person")) })
-    private fun text(r: JsonObject, key: String) = read { (r.getValue(key) as JsonPrimitive).contentOrNull!! }
+    private fun text(r: JsonObject, key: String) = (r[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw strange(200)
     private inline fun <T> read(work: () -> T): T =
         try { work() } catch (e: Refused) { throw e } catch (e: IllegalArgumentException) { throw strange(200) } catch (e: NoSuchElementException) { throw strange(200) }
 

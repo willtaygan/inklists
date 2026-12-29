@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalView
 import com.mudita.mmd.ThemeMMD
 import org.inklists.core.View
+import org.inklists.core.newId
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as InkLists
@@ -28,25 +29,39 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { app.hidden(); super.onStop() }
 }
 
-/** Where the person is: a stack of pages like "list/<id>". Every menu and question is a page, so nothing pops up or fades. */
-class Nav(private val app: InkLists, private val pages: MutableState<List<String>>, private val left: (String) -> Unit) {
-    val page get() = pages.value.last()
-    val canGoBack get() = pages.value.size > 1
+/**
+ * Where the person is: a stack of pages like "list/<id>". Every menu and question is a page, so nothing pops up or fades.
+ * Each visit to a page has its own mark after an "@", so that what one visit was waiting for never happens to the next.
+ */
+class Nav(private val app: InkLists, private val visits: MutableState<List<String>>, private val left: (String) -> Unit) {
+    val here get() = visits.value.last()
+    val page get() = here.substringBeforeLast('@')
+    val canGoBack get() = visits.value.size > 1
+    private fun visit(page: String) = "$page@${newId()}"
+    private fun leave() { app.saves.remove(here); left(here); visits.value = visits.value.dropLast(1) }
     fun open(page: String) {
         app.notice = ""
-        pages.value += page
+        visits.value += visit(page)
         if (page.startsWith("list/")) app.sync()
     }
     fun back() {
         app.notice = ""
         if (page.startsWith("list/")) app.looked(page.substringAfter('/'))
-        if (canGoBack) { left(page); pages.value = pages.value.dropLast(1) }
+        if (canGoBack) leave()
     }
-    /** Leave [from] once its edit is saved. Does nothing if the person has already left, or pressed twice. */
-    fun backFrom(from: String) { if (page == from) back() }
+    /** Leave [visit], and [pages] - 1 before it, once its edit is saved. Does nothing if the person has already left. */
+    fun backFrom(visit: String, pages: Int = 1) { if (here == visit) repeat(pages) { back() } }
+    fun homeFrom(visit: String) { if (here == visit) while (canGoBack) back() }
     /** Swap this page for another, as when a new list has been named. */
-    fun replace(from: String, page: String) { if (this.page == from) { left(from); pages.value = pages.value.dropLast(1) + page } }
-    fun home() { while (canGoBack) back() }
+    fun replace(visit: String, page: String) { if (here == visit) { leave(); visits.value += visit(page) } }
+}
+
+/** Whether this visit's edit is still being saved. Once it is safe, [then] happens, also if Android started the screen again meanwhile. */
+@Composable
+fun saving(app: InkLists, visit: String, then: (Saving) -> Unit): Boolean {
+    val s = app.saves[visit]
+    LaunchedEffect(s) { if (s?.done != null) { app.saves.remove(visit); if (s.done) then(s) } }
+    return s != null
 }
 
 @Composable
@@ -89,14 +104,14 @@ private fun strayBack(): () -> Boolean {
 
 @Composable
 private fun SignedIn(app: InkLists, view: View) {
-    val pages = rememberSaveable { mutableStateOf(listOf("lists")) }
+    val visits = rememberSaveable { mutableStateOf(listOf("lists@")) }
     // Pages further back keep their place, such as how far a list was scrolled. A page that was left is forgotten.
     val kept = rememberSaveableStateHolder()
-    val nav = remember { Nav(app, pages, kept::removeState) }
+    val nav = remember { Nav(app, visits, kept::removeState) }
     val stray = strayBack()
     BackHandler(nav.canGoBack) { if (!stray()) nav.back() }
     val id = nav.page.substringAfter('/')
-    kept.SaveableStateProvider(nav.page) {
+    kept.SaveableStateProvider(nav.here) {
         when (nav.page.substringBefore('/')) {
             "lists" -> ListsPage(app, view, nav, archived = false)
             "archived" -> ListsPage(app, view, nav, archived = true)

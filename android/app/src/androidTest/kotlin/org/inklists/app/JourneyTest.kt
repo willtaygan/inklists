@@ -41,6 +41,9 @@ class JourneyTest {
     private fun box(item: String) = phone.onNode(isToggleable() and hasText(item))
     private fun tick(item: String) { settle(); box(item).performClick() }
     private fun ticked(item: String, on: Boolean) = phone.waitUntil(20_000) { phone.onAllNodes(isToggleable() and hasText(item) and (if (on) isOn() else isOff())).fetchSemanticsNodes().size == 1 }
+    /** Completed and hidden: it has left the page, and the count and Undo are there. */
+    private fun hidden(item: String, count: Int) { gone(item); see("Completed ($count)"); see("Undo") }
+    private fun top(text: String) = phone.onNode(hasText(text)).fetchSemanticsNode().boundsInRoot.top
     private fun back() { settle(); phone.onNodeWithContentDescription("Back").performClick() }
     private fun pencil(item: String) { settle(); phone.onNodeWithContentDescription("Edit $item", substring = true).performClick() }
     private fun sent() = phone.waitUntil(20_000) { (phone.activity.application as InkLists).store.view.value.waiting == 0 }
@@ -64,19 +67,27 @@ class JourneyTest {
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
         press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); see("Options")
         see("Bread")
-        tick("Milk"); ticked("Milk", true); press("Undo"); ticked("Milk", false); phone.onNodeWithText("Undo").assertDoesNotExist()
-        tick("Milk"); ticked("Milk", true); press("Clear ticked"); gone("Milk")
-        press("Undo"); ticked("Milk", true); sent()
-        press("Clear ticked"); gone("Milk"); sent()
-        tick("Eggs"); ticked("Eggs", true); box("Bread").assertIsDisplayed(); press("Undo"); ticked("Eggs", false); sent()
+        // Completed items are hidden at first, and Undo is there at once.
+        phone.onNodeWithText("Completed", substring = true).assertDoesNotExist()
+        tick("Milk"); hidden("Milk", 1); phone.onNodeWithText("Clear completed").assertDoesNotExist(); press("Undo"); ticked("Milk", false); phone.onNodeWithText("Undo").assertDoesNotExist()
+        gone("Completed"); tick("Milk"); hidden("Milk", 1)
+        val before = top("Completed (1)"); settle(); val show = phone.onNodeWithText("Show").fetchSemanticsNode().boundsInRoot.center
+        phone.onRoot().performTouchInput { click(show) }; see("Hide"); phone.onRoot().performTouchInput { click(show) }; Thread.sleep(300) // a double tap opens it, and does not close it again
+        ticked("Milk", true); assertEquals("opening it moves nothing", before, top("Completed (1)")); phone.onNodeWithContentDescription("Hide completed").assertIsDisplayed()
+        phone.onNode(isToggleable() and hasText("Milk") and hasStateDescription("Completed")).assertIsDisplayed()
+        assertTrue("after the items it removes", top("Clear completed") > top("Milk"))
+        press("Clear completed"); gone("Milk"); gone("Completed"); press("Undo"); ticked("Milk", true); sent()
+        press("Clear completed"); gone("Milk"); sent()
+        tick("Eggs"); ticked("Eggs", true); box("Bread").assertIsDisplayed(); press("Hide"); hidden("Eggs", 1); press("Undo"); ticked("Eggs", false); sent()
         addItems("Mistake"); see("Mistake"); press("Undo"); gone("Mistake"); sent()
-        tick("Bread"); ticked("Bread", true); sent()
+        tick("Bread"); hidden("Bread", 1); shot("20-completed-hidden")
+        tick("Eggs"); hidden("Eggs", 2); see("Everything here is completed."); shot("21-all-completed"); press("Undo"); ticked("Eggs", false); gone("Everything"); sent()
     }
 
     @Test fun step2_newLabels() {
-        press("Groceries"); see("Oat bran"); see("New"); shot("02-list")
+        press("Groceries"); see("Oat bran"); see("New"); phone.onNodeWithText("Bread").assertDoesNotExist(); press("Show"); ticked("Bread", true); shot("02-list")
         // The words tick, the pencil edits.
-        settle(); phone.onNodeWithText("Oat bran", useUnmergedTree = true).performClick(); ticked("Oat bran", true); phone.onNodeWithText("Edit item").assertDoesNotExist()
+        settle(); phone.onNodeWithText("Oat bran", useUnmergedTree = true).performClick(); ticked("Oat bran", true); see("Completed (2)"); phone.onNodeWithText("Edit item").assertDoesNotExist()
         press("Undo"); ticked("Oat bran", false)
         pencil("Oat bran"); see("Edit item"); shot("04-edit"); back(); see("New"); ticked("Oat bran", false)
         back(); see("New list"); press("Groceries"); see("Oat bran"); phone.onNodeWithText("New").assertDoesNotExist()
@@ -109,7 +120,25 @@ class JourneyTest {
     @Test fun step7_signedOutByTheServer() {
         see("You were signed out"); see("1 change by A not sent yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")
         type("Server address", server); type("Your name", " a "); type("Password", "A-password"); press("Sign in") // capitals and spaces do not matter
-        press("Groceries"); see("Candles"); sent()
+        press("Groceries"); see("Candles"); sent(); press("Hide"); see("Show") // the choice outlived being signed out
+    }
+    /** Keep the phone's database busy, so that a save takes as long as [work]. Longer than about 2 s and the save fails. */
+    private fun slowly(work: () -> Unit) = android.database.sqlite.SQLiteDatabase.openDatabase(phone.activity.getDatabasePath("inklists.db").path, null, 0).use { db ->
+        db.beginTransaction(); try { work() } finally { db.endTransaction() }
+    }
+    /** Press at once, wherever it is by now, as a screen reader does. */
+    private fun now(button: SemanticsMatcher) = phone.onNode(button and hasClickAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    private fun typed(text: String) = phone.onNode(hasSetTextAction() and hasText(text))
+    @Test fun step7b_slowSaves() {
+        press("Groceries"); press("Add"); type("Item", "Slow one"); settle()
+        // Left while it was saving, and opened again: the old save must not close the new page.
+        slowly { now(hasText("Done")); now(hasContentDescription("Back")); now(hasText("Add")); type("Item", "A draft") }
+        sent(); Thread.sleep(500); typed("A draft").assertExists()
+        // Android starts the screen again during a save: the new one hears that it is saved, and does not offer it again.
+        type("Item", "Only once"); settle(); slowly { now(hasText("Add")); phone.activityRule.scenario.recreate() }
+        see("Added: Only once"); typed("Only once").assertDoesNotExist(); settle()
+        type("Item", "And leave"); settle(); slowly { now(hasText("Done")); phone.activityRule.scenario.recreate() }
+        see("Options"); sent()
     }
     @Test fun step8_longListAndSettings() {
         press("Camping"); see("Item 1"); shot("10-long-list"); sameHeights()
@@ -124,7 +153,7 @@ class JourneyTest {
         // A second tap, while the rows have just moved up under the finger, ticks nothing.
         settle(); val spot = box("Item 1").fetchSemanticsNode().boundsInRoot.center
         phone.onRoot().performTouchInput { click(spot) }; phone.waitUntil(5_000) { box("Item 2").fetchSemanticsNode().boundsInRoot.contains(spot) }
-        phone.onRoot().performTouchInput { click(spot) }; Thread.sleep(300); ticked("Item 2", false); press("Undo"); ticked("Item 1", false)
+        phone.onRoot().performTouchInput { click(spot) }; Thread.sleep(300); ticked("Item 2", false); phone.onNode(isToggleable() and hasText("Item 1")).assertDoesNotExist(); press("Undo"); ticked("Item 1", false) // hidden here too: one choice for all lists
         // Nor does one that lands just after a page opened.
         back(); see("New list"); settle(); val row = phone.onNode(hasText("Camping") and hasClickAction()).fetchSemanticsNode().boundsInRoot.center
         phone.onRoot().performTouchInput { click(row) }; see("Item 1"); phone.onRoot().performTouchInput { click(row) }; Thread.sleep(300)
@@ -132,6 +161,11 @@ class JourneyTest {
         box("Item 1").assertIsDisplayed(); phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 200f) }
         phone.waitUntil(5_000) { phone.onAllNodes(isToggleable() and hasText("Item 1")).fetchSemanticsNodes().isEmpty() }; see("Item 6"); shot("11-scrolled")
         pencil("Item 6"); see("Edit item"); back(); see("Item 6"); phone.onNode(isToggleable() and hasText("Item 1")).assertDoesNotExist() // still where it was
+        // Showing and hiding at the end of a long list moves nothing either.
+        tick("Item 6"); gone("Item 6"); tick("Item 7"); gone("Item 7")
+        repeat(8) { settle(); phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 150f) } }
+        see("Completed (2)"); settle(); val places = { listOf("Completed (2)", "Item 24", "Item 23").map(::top) }; val were = places()
+        press("Show"); see("Hide"); settle(); assertEquals(were, places()); press("Hide"); see("Show"); settle(); assertEquals(were, places())
         back(); press("Settings"); shot("12-settings"); press("Sign out of this phone"); shot("13-sign-out"); press("Sign out"); see("Server address")
         phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting())
     }
@@ -145,7 +179,9 @@ class JourneyTest {
 
     @Test fun step9_invite() {
         press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee"); see("New password for 10.0.2.2")
-        val box = "New password for ${server.substringAfter("://")}"; type(box, "short"); press("Next"); see("at least 8 characters."); type(box, "Dee-password")
+        val box = "New password for ${server.substringAfter("://")}"; type(box, "short"); press("Next"); see("at least 8 characters.")
+        settle(); phone.onNodeWithContentDescription(box).fetchSemanticsNode().let { assertEquals("the whole box shows, with the message and the keyboard", it.size.height.toFloat(), it.boundsInRoot.height, 1f) }
+        type(box, "Dee-password")
         phone.onNode(hasText("Dee-password")).assertDoesNotExist(); eye("Show"); see("Dee-password"); shot("14-invite"); eye("Hide"); gone("Dee-password"); press("Next")
         type("The same password again", "Dee-passwort"); press("Save"); see("The passwords are not the same"); phone.onNodeWithText("The passwords", substring = true).assertIsDisplayed(); shot("18-not-the-same")
         press("Back"); see("New password for"); press("Next"); type("The same password again", "Dee-password"); eye("Show"); shot("19-again"); press("Save"); see("Groceries") // the invite was not used up

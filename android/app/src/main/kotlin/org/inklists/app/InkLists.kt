@@ -25,6 +25,9 @@ import org.inklists.core.*
 
 private const val RETRY_MS = 30_000L
 
+/** What a page did: the words typed, whether to leave the page then, and whether it is saved (null: not known yet). */
+class Saving(val typed: String = "", val leave: Boolean = true, val done: Boolean? = null)
+
 /** One per app: the store, when to sync, and what Undo and New mean right now. Everything here runs on the main thread. */
 class InkLists : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -46,6 +49,14 @@ class InkLists : Application() {
     /** The last thing done here, if it can be undone, and in which list. */
     var undo by mutableStateOf<Pair<String, List<Change>>?>(null); private set
 
+    /** Whether lists show their completed items: one choice for this phone, kept here and never sent. */
+    var showCompleted by mutableStateOf(false); private set
+    private val choices by lazy { getSharedPreferences("choices", MODE_PRIVATE) }
+    fun showCompleted(show: Boolean) { showCompleted = show; choices.edit().putBoolean("showCompleted", show).apply() }
+
+    /** What pages are waiting to have saved, by visit. Kept here because Android may start the screen again meanwhile. */
+    val saves = mutableStateMapOf<String, Saving>()
+
     private val wanted = Channel<Unit>(Channel.CONFLATED)
     private val editing = Mutex()
     private var visible = false
@@ -55,6 +66,7 @@ class InkLists : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        showCompleted = choices.getBoolean("showCompleted", false)
         storage = SqliteStorage(this)
         store = Store(storage, phoneClock(this)) { meta, request -> api.sync(meta.server, token(meta), request) }
         open()
@@ -123,10 +135,16 @@ class InkLists : Application() {
 
     // ---- Edits and Undo ----
     /** Save edits, then send them. Undo offers to take back the last ones in [list]; changes that cannot be undone end it. */
-    fun edit(list: String?, changes: List<Change>, failed: () -> Unit = {}, after: () -> Unit = {}) = saving(failed) {
-        val done = store.edit(changes)
-        if (done.ops.isNotEmpty()) undo = if (list != null && done.undo.isNotEmpty()) list to done.undo else null
-        after()
+    fun edit(list: String?, changes: List<Change>) = edit(list, changes, "", Saving())
+    /** The same, for a page that waits until it is saved: see [saves]. */
+    fun edit(list: String?, changes: List<Change>, visit: String, waits: Saving) {
+        fun over(ok: Boolean) { if (saves[visit] === waits) saves[visit] = Saving(waits.typed, waits.leave, ok) }
+        if (visit.isNotEmpty()) saves[visit] = waits
+        saving({ over(false) }) {
+            val done = store.edit(changes)
+            if (done.ops.isNotEmpty()) undo = if (list != null && done.undo.isNotEmpty()) list to done.undo else null
+            over(true)
+        }
     }
     fun undoLast() = saving {
         val last = undo ?: return@saving // a double tap undoes one thing: the second finds nothing
