@@ -111,6 +111,7 @@ try {
 
   // --- The screens. ---
   const ok = async (name, work) => { try { await work(); check(name, true); } catch (e) { check(name, false, String(e).slice(0, 400)); } };
+  const must = it => { if (!it) throw new Error('not so'); };
   const open = async (browser, name, options) => {
     const p = await (await browser.newContext({ baseURL: s.url, ...options })).newPage();
     p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
@@ -152,6 +153,33 @@ try {
   await ok('without a signal it says so and keeps the choice', async () => { await mine.getByText('There is no connection.').waitFor(); await mine.getByRole('radio', { name: /^Everyone/, checked: true }).waitFor(); });
   await mine.context().setOffline(false); await go(mine, 'Save');
   await ok('and works once there is one', () => mine.getByText('Saved. Shared with: Everyone').waitFor());
+
+  // Ben may not invite anyone, until Ann allows it.
+  await his.goto('/#/'); await his.getByLabel('New list').fill('Shed'); await his.getByLabel('New list').press('Enter');
+  await his.getByText('Only you can see this list').waitFor(); await sharing(his);
+  await ok('someone who cannot invite is told whom to ask', () => his.getByText('Ask the person who runs your family’s InkLists to invite them.').waitFor());
+  check('and gets no Invite button', await his.getByRole('button', { name: 'Invite someone' }).count() === 0);
+  await his.goto('/#/settings'); await his.getByRole('heading', { name: 'Signed-in devices' }).waitFor();
+  check('nor an invite box', await his.getByLabel('Name of someone to invite').count() === 0);
+  await mine.goto('/#/settings'); await go(mine, 'Manage Ben');
+  await ok('the admin sees that Ben cannot invite', () => mine.getByRole('button', { name: /^Can invite other people: No/ }).waitFor());
+  await both4(mine, '13-can-invite-phone');
+  await go(mine, /^Can invite other people: No/);
+  await ok('allows it, and is told so', () => mine.getByText('Ben can now invite other people, in Settings.').waitFor());
+  await go(mine, 'Manage Ben'); await ok('and the menu says Yes', () => mine.getByRole('button', { name: /^Can invite other people: Yes/ }).waitFor()); await go(mine, 'Close');
+  for (const _ of [1, 2]) await his.waitForResponse(r => r.url().endsWith('/sync')); // the first may have been on its way already
+  await his.goto('/#/'); await go(his, /^Shed/); await sharing(his); await go(his, 'Invite someone');
+  await ok('Ben gets the invite box from the sharing page', () => his.getByLabel('Name of someone to invite').waitFor());
+  check('and nothing else of the admin’s', await his.getByRole('button', { name: /^Manage/ }).count() === 0 && await his.getByRole('heading', { name: 'People' }).count() === 0);
+  await both4(his, '14-invite-box-laptop');
+  await his.getByLabel('Name of someone to invite').fill('Cat'); await call(s, 'people/remove', { id: who.Cat }, tokens.Ann); await his.getByRole('button', { name: 'Invite', exact: true }).click();
+  await ok('a removed person’s name is refused in words, and stays typed in', async () => { await his.getByText('Someone with that name was removed.').waitFor(); must(await his.getByLabel('Name of someone to invite').inputValue() === 'Cat'); });
+  await his.getByLabel('Name of someone to invite').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
+  await ok('a new person gets an invite link', () => his.getByRole('heading', { name: 'Invite for Fay' }).waitFor());
+  check('and Ben is told that it is shown once', (await his.locator('dialog').innerText()).includes('You can’t open it again here.'));
+  await both4(his, '15-invite-laptop');
+  check('the link is Fay’s', (await call(s, 'invite/check', { invite: inviteOf(await his.locator('dialog code').innerText()) })).name === 'Fay');
+  await go(his, 'Close');
   check('no screen reported an error', errors.length === 0, errors);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await Promise.all([safari.close(), edge.close()]); await s.stop(); }

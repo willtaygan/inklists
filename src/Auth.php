@@ -28,7 +28,8 @@ final class Auth
         return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', str_replace('’', "'", $name))));
     }
 
-    public function addPerson(string $name, bool $admin = false): array
+    /** @param bool $back may bring back someone who was removed, with the lists that only they could see */
+    public function addPerson(string $name, bool $admin = false, bool $back = true): array
     {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 40 || preg_match('/\p{C}/u', $name)) {
@@ -40,8 +41,11 @@ final class Auth
         // Someone who was removed and is invited again gets the lists that only they could see back.
         foreach (Db::all($this->pdo, 'SELECT id, name FROM people WHERE active = 0 ORDER BY created_at DESC') as $was) {
             if (self::nameKey($was['name']) === self::nameKey($name)) {
+                if (!$back) {
+                    throw new HttpError(409, 'was_removed', 'Someone with that name was removed. Only the person who runs InkLists can invite them again. If this is someone else, use a different name.');
+                }
                 Db::write($this->pdo, function () use ($was, $name, $admin): void {
-                    Db::run($this->pdo, 'UPDATE people SET active = 1, name = ?, name_key = ?, is_admin = ? WHERE id = ? AND active = 0',
+                    Db::run($this->pdo, 'UPDATE people SET active = 1, name = ?, name_key = ?, is_admin = ?, can_invite = 0 WHERE id = ? AND active = 0',
                         [$name, self::nameKey($name), (int)$admin, $was['id']]);
                     Sharing::peopleChanged($this->pdo, $was['id']);
                 });
@@ -77,7 +81,7 @@ final class Auth
     private function openInvite(string $token): array
     {
         return Db::row($this->pdo,
-            'SELECT i.token_hash, p.id, p.name, p.is_admin FROM invites i JOIN people p ON p.id = i.person_id
+            'SELECT i.token_hash, p.id, p.name, p.is_admin, p.can_invite FROM invites i JOIN people p ON p.id = i.person_id
              WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ? AND p.active = 1',
             [hash('sha256', $token), Db::nowMs()])
             ?? throw new HttpError(410, 'invite_expired', 'This invite was already used or has expired. If you already chose a password, sign in with it. Otherwise, ask for a new invite.');
@@ -155,7 +159,7 @@ final class Auth
 
     private static function publicPerson(array $p): array
     {
-        return ['id' => $p['id'], 'name' => $p['name'], 'is_admin' => (bool)$p['is_admin']];
+        return ['id' => $p['id'], 'name' => $p['name'], 'is_admin' => (bool)$p['is_admin'], 'can_invite' => $p['is_admin'] || $p['can_invite']];
     }
 
     /** Who is asking. 'refresh' is true about once an hour: time to renew the cookie. */
@@ -163,7 +167,7 @@ final class Auth
     {
         $now = Db::nowMs();
         $row = Db::row($this->pdo,
-            'SELECT p.id, p.name, p.is_admin, d.id device_id, d.last_seen_at FROM devices d JOIN people p ON p.id = d.person_id
+            'SELECT p.id, p.name, p.is_admin, p.can_invite, d.id device_id, d.last_seen_at FROM devices d JOIN people p ON p.id = d.person_id
              WHERE d.token_hash = ? AND d.revoked_at IS NULL AND p.active = 1 AND d.last_seen_at > ?',
             [hash('sha256', $token), $now - self::DEVICE_IDLE])
             ?? throw new HttpError(401, 'signed_out', 'Sign in to see your lists.');
@@ -179,6 +183,18 @@ final class Auth
         self::requireAdmin($me);
         return array_map(static fn(array $p): array => self::publicPerson($p) + ['joined' => $p['password_hash'] !== null],
             Db::all($this->pdo, 'SELECT * FROM people WHERE active = 1 ORDER BY created_at, id'));
+    }
+
+    /** Lets someone who is not an admin invite new people, or stops that. */
+    public function setCanInvite(array $me, string $personId, mixed $on): void
+    {
+        self::requireAdmin($me);
+        if (!is_bool($on)) {
+            throw new HttpError(422, 'missing', 'on is missing.');
+        }
+        if (Db::run($this->pdo, 'UPDATE people SET can_invite = ? WHERE id = ? AND active = 1', [(int)$on, $personId]) !== 1) {
+            throw new HttpError(404, 'no_person', 'That person was not found.');
+        }
     }
 
     public function removePerson(array $me, string $personId): void
@@ -217,6 +233,15 @@ final class Auth
         if ($n !== 1) {
             throw new HttpError(404, 'no_device', 'That device was not found.');
         }
+    }
+
+    /** Invites someone new. Only an admin can bring back someone who was removed. */
+    public function inviteNew(array $me, string $name): array
+    {
+        if (!$me['can_invite']) {
+            self::requireAdmin($me);
+        }
+        return $this->addPerson($name, back: $me['is_admin']);
     }
 
     public static function requireAdmin(array $me): void

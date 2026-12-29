@@ -394,7 +394,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
             return@Page
         }
         val invite = "To invite someone, open InkLists in a web browser on a computer or another phone."
-        if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.isAdmin == true) invite else "Ask the person who runs your family’s InkLists to invite them.")
+        if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.invites == true) invite else "Ask the person who runs your family’s InkLists to invite them.")
         for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
             Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { if (!busy) with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 RadioButtonMMD(with == value, onClick = null)
@@ -408,7 +408,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
                 TextMMD(p.name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (others.isNotEmpty() && view.meta.me?.isAdmin == true) Words(invite)
+        if (others.isNotEmpty() && view.meta.me?.invites == true) Words(invite)
     }
 }
 

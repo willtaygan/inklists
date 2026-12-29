@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startServer, person, admin, inviteOf, root } from '../tests/lib.mjs';
+import { startServer, person, admin, inviteOf, root, call } from '../tests/lib.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const run = (cmd, args, env = {}) => new Promise((done, failed) => {
@@ -20,6 +20,7 @@ const server = await startServer();
 try {
   const tokens = {};
   for (const n of ['A', 'B', 'C']) tokens[n] = await person(server, n, n === 'A');
+  await call(server, 'people/can-invite', { id: (await call(server, 'sync', {}, tokens.B)).me.id, on: true }, tokens.A);
   const invite = inviteOf(admin(server.db, 'add-person', 'Dee'));
   if (process.argv[2] === 'phone') {
     const { phone } = await import('./test-phone.mjs');
