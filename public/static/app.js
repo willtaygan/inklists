@@ -188,7 +188,7 @@ function paintStatus() {
   if (!s) return;
   const text = !problem ? '' : n ? `${problem}. ${n} ${n === 1 ? 'change' : 'changes'} will be sent later.` : `${problem}. Showing what this phone last saw.`;
   s.hidden = !text;
-  if (s.textContent !== text) s.textContent = text;
+  write(s, text);
 }
 /** Update a list in place, so nothing under a finger is replaced and focus is kept. */
 function patch(ul, rows, make, update) {
@@ -266,6 +266,9 @@ addEventListener('popstate', () => {
   history.back();
 });
 
+/** Only what differs is written: Safari drops a tap when the words under the finger are replaced, even by the same ones. */
+const write = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+
 function go() {
   drawnFor = whose(); drawnAt = location.hash; unsavedChoice = false;
   if (dialog.open) dialog.close();
@@ -341,7 +344,7 @@ async function welcome(invite) {
   try { ({ name } = await api('invite/check', { invite })); } catch (e) {
     if (location.hash !== here) return;
     const on = link('', '#/');
-    refresh = () => { const to = user() ? 'Open my lists' : 'Go to sign in'; if (on.textContent !== to) on.textContent = to; };
+    refresh = () => { write(on, user() ? 'Open my lists' : 'Go to sign in'); };
     refresh();
     return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message), e.status === 410 ? on : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
   }
@@ -410,9 +413,9 @@ function listsScreen(archived) {
     const lists = [...v.lists.values()].filter(l => l.archived === archived).sort(byAge);
     empty.hidden = lists.length > 0;
     more.hidden = ![...v.lists.values()].some(l => l.archived);
-    empty.textContent = archived ? 'No archived lists.' : more.hidden ? 'No lists yet. Name your first one below, like “Groceries”.' : 'No lists here. Look in Archived lists below, or name a new one.';
+    write(empty, archived ? 'No archived lists.' : more.hidden ? 'No lists yet. Name your first one below, like “Groceries”.' : 'No lists here. Look in Archived lists below, or name a new one.');
     patch(ul, lists, l => h('li', {}, h('button', { class: 'open goes', onclick: () => open(`#/list/${l.id}`) }, h('span'), h('span', { class: 'soft' }))),
-      (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id); a.textContent = l.name; b.textContent = n ? `${n} left` : n === 0 ? 'All done' : 'Empty'; });
+      (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id); write(a, l.name); write(b, n ? `${n} left` : n === 0 ? 'All done' : 'Empty'); });
   };
   refresh();
 }
@@ -453,7 +456,7 @@ function listScreen(id) {
     li.firstChild.setAttribute('aria-label', i.text);
     li.lastChild.setAttribute('aria-label', `Edit ${i.text}`);
     const words = li.firstChild.firstChild;
-    if (words.textContent !== i.text) words.textContent = i.text;
+    write(words, i.text);
     if (news.delete(i.id)) li.classList.add('news');
   };
   function toggle(itemId) {
@@ -486,15 +489,15 @@ function listScreen(id) {
     paintStatus();
     const l = store.view().lists.get(id);
     if (!l) return go();
-    title.textContent = l.name; note.hidden = !l.archived;
-    for (const [e, text] of [[up, l.archived ? 'Archived lists' : 'All lists'], [who, SHARED[l.shared]?.[2] ?? 'See who can see this list']]) if (e.textContent !== text) e.textContent = text;
+    write(title, l.name); note.hidden = !l.archived;
+    for (const [e, text] of [[up, l.archived ? 'Archived lists' : 'All lists'], [who, SHARED[l.shared]?.[2] ?? 'See who can see this list']]) write(e, text);
     const items = mine();
     const staying = i => !i.done || settling.has(i.id);
     const leaving = items.filter(i => !staying(i)), show = shown();
     if (!show && leaving.some(i => news.has(i.id))) bar.classList.add('news'); // someone else completed it, out of sight
     const focus = draw(items.filter(staying), leaving);
-    count.textContent = `Completed (${leaving.length})`;
-    flip.textContent = show ? 'Hide' : 'Show';
+    write(count, `Completed (${leaving.length})`);
+    write(flip, show ? 'Hide' : 'Show');
     flip.setAttribute('aria-label', `${flip.textContent} completed`); flip.setAttribute('aria-expanded', show);
     completed.hidden = !leaving.length; box.hidden = !show;
     allDone.hidden = show || !leaving.length || leaving.length < items.length;
@@ -596,7 +599,7 @@ function removedScreen(id) {
     const rows = [...store.view().items.values()].filter(i => i.list === id && i.deleted && i.deleted_at > Date.now() - 30 * 86400e3).sort((a, b) => b.deleted_at - a.deleted_at);
     empty.hidden = rows.length > 0;
     patch(ul, rows, i => h('li', {}, h('span', { class: 'words' }), h('button', { class: 'link', onclick: async () => { await edit([{ type: 'item', target: i.id, set: { deleted: false } }]); say('Restored'); } }, 'Restore')),
-      (li, i) => { li.firstChild.textContent = i.text; li.lastChild.setAttribute('aria-label', `Restore ${i.text}`); });
+      (li, i) => { write(li.firstChild, i.text); li.lastChild.setAttribute('aria-label', `Restore ${i.text}`); });
   };
   refresh();
 }

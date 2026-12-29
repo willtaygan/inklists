@@ -50,6 +50,12 @@ try {
     check(`${on}: Bring back opens nothing`, !(await settled(long, 'a1,b2,a3 removed,a4,a5,a6,a7 done,a8')).includes('ARCHIVED') && !await p.locator('dialog').isVisible(), await state(long));
     await go(short, item('Milk')); await twice(button('List settings'), 140, 3);
     check(`${on}: three taps on List settings leave the menu open`, await p.locator('dialog').getByText('Archive list').isVisible() && await state(short) === 'Milk', await state(short));
+    await button('Close').click(); await p.waitForTimeout(500);
+    // The app looks for news every few seconds and draws again. A tap that is under way at that moment still counts.
+    const held = async words => { const b = await words.boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.down(); await p.waitForResponse(/api.v1.sync/); await p.waitForTimeout(300); await p.mouse.up(); await p.waitForTimeout(600); };
+    await go(null, button(new RegExp(`^Long ${on}`))); await held(p.getByText(`Long ${on}`, { exact: true }));
+    check(`${on}: a tap on a list opens it, also while the app looks for news`, await p.locator('h1').innerText() === `Long ${on}`, await p.locator('h1').innerText());
+    await go(long, button('Show completed')); await held(button('Show completed')); check(`${on}: so does a tap on Show`, await button('Hide completed').isVisible());
   }
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await Promise.all(browsers.map(b => b.close())); await s.stop(); }
