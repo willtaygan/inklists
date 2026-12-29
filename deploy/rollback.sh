@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Goes back to the release before the last upgrade:  sudo bash /srv/inklists/current/deploy/rollback.sh
+# Refuses if that release cannot open today's database, so no edits are ever thrown away.
+set -euo pipefail
+fail() { echo "rollback: $*" >&2; exit 1; }
+(( EUID == 0 )) || fail 'run with sudo.'
+now=$(readlink /srv/inklists/current); to=$(cat /srv/inklists/previous 2>/dev/null) || fail 'there is no earlier release.'
+[[ -d $to && $to == /srv/inklists/releases/* && $to != "$now" ]] || fail 'there is no earlier release.'
+[[ $(INKLISTS_CODE=$to bash "$now/deploy/inklists-admin" version) == current ]] \
+    || fail 'the earlier release cannot open the current database; nothing was changed.'
+ln -sfnT "$to" /srv/inklists/current
+if ! python3 -I "$to/deploy/fpm-check.py" "$to/public"; then ln -sfnT "$now" /srv/inklists/current; fail 'the earlier release did not answer; the current one is back.'; fi
+echo "$now" > /srv/inklists/previous
+echo "Now running $(basename "$to")."

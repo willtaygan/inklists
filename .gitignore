@@ -1,0 +1,6 @@
+node_modules/
+/var/
+/build/
+*.sqlite*
+__pycache__/
+test-results/

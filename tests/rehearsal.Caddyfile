@@ -1,0 +1,12 @@
+{
+	local_certs
+	skip_install_trust
+}
+
+one.home.test {
+	respond "one"
+}
+
+two.home.test {
+	respond "sign in" 401
+}

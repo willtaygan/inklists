@@ -1,0 +1,139 @@
+// Merging, tested with the phone code the app really uses, against the real server code.
+import { readFileSync } from 'node:fs';
+import { startServer, person, call, check, finish, id, root, runPhp } from './lib.mjs';
+import { Store, MemoryStorage } from '../public/static/core.js';
+
+const server = await startServer();
+try {
+  const names = ['A', 'B', 'C'];
+  const tokens = {};
+  for (const n of names) tokens[n] = await person(server, n);
+  const phone = (n, clock) => {
+    const p = { drop: false };
+    p.store = new Store(new MemoryStorage(), async body => {
+      const r = await call(server, 'sync', body, tokens[n]);
+      if (!r.ok) throw new Error(`${r.status} ${r.error}`);
+      if (p.drop) { p.drop = false; throw new Error('signal lost'); }
+      return r;
+    }, clock);
+    return p;
+  };
+  const tick = () => new Promise(r => setTimeout(r, 40));
+
+  // --- The written cases. Steps happen in order, 40 ms apart. ---
+  // The server's clock is real, so a phone's edits are aged by really waiting between steps.
+  const { cases } = JSON.parse(readFileSync(`${root}/docs/merge-cases.json`, 'utf8'));
+  const runCase = async c => {
+    const wrong = { A: 0, B: 0, C: 0 };
+    const phones = Object.fromEntries(names.map(n => [n, phone(n, () => Date.now() + wrong[n])]));
+    const L = id(), X = id();
+    await phones.A.store.edit([{ type: 'list', target: L, create: true, set: { name: 'Groceries' } }, { type: 'item', target: X, create: true, list: L, set: { text: 'Milk' } }]);
+    for (const n of names) await phones[n].store.sync();
+    const last = {};
+    for (const s of c.steps) {
+      await tick();
+      if (s.clock) { wrong[s.clock] = s.seconds * 1000; continue; }
+      if (s.sync) { phones[s.sync].drop = !!s.lose_reply; await phones[s.sync].store.sync().catch(e => { if (!s.lose_reply) throw e; }); continue; }
+      const st = phones[s.phone].store;
+      if (s.do) last[s.phone] = { op: (await st.edit([{ type: 'item', target: X, set: s.do }]))[0], back: Object.fromEntries(Object.keys(s.do).map(k => [k, !s.do[k]])) };
+      else if (s.clear) last[s.phone] = { op: (await st.edit([{ type: 'item', target: X, set: { deleted: true }, only_if_done: true }]))[0], back: { deleted: false } };
+      else if (s.undo) await st.edit([{ type: 'item', target: X, set: last[s.phone].back, undoes: last[s.phone].op.id }]);
+    }
+    for (let round = 0; round < 2; round++) for (const n of names) await phones[n].store.sync();
+    for (const n of names) {
+      const v = phones[n].store.view().items.get(X);
+      const got = v.deleted ? null : v;
+      check(`${c.name} (phone ${n})`, c.expect === null ? got === null : got && Object.entries(c.expect).every(([k, w]) => got[k] === w), got);
+    }
+  };
+  // One at a time: the test server answers one request at a time, and a queue would age the edits.
+  for (const c of cases) await runCase(c);
+
+  // --- Random edits: three phones, random offline spells and lost replies. All must end the same. ---
+  let seed = Number(process.env.SEED ?? Date.now() % 1e9);
+  console.log('random seed', seed);
+  const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  for (let game = 0; game < 6; game++) {
+    const phones = names.map(n => phone(n, (w => () => Date.now() + w)((rnd(3) - 1) * 3.6e6)));
+    const L = id();
+    await phones[0].store.edit([{ type: 'list', target: L, create: true, set: { name: `Game ${game}` } }]);
+    for (const p of phones) await p.store.sync();
+    let added = 0;
+    for (let step = 0; step < 70; step++) {
+      const p = phones[rnd(3)];
+      const mine = [...p.store.view().items.values()].filter(i => i.list === L);
+      const it = mine[rnd(mine.length || 1)];
+      const kind = rnd(10);
+      if (kind < 2 || !it) { added++; await p.store.edit([{ type: 'item', target: id(), create: true, list: L, set: { text: `item ${step}` } }]); }
+      else if (kind < 4) await p.store.edit([{ type: 'item', target: it.id, set: { done: !it.done } }]);
+      else if (kind < 5) await p.store.edit([{ type: 'item', target: it.id, set: { text: `renamed ${step}` } }]);
+      else if (kind < 6) await p.store.edit([{ type: 'item', target: it.id, set: { deleted: !it.deleted } }]);
+      else if (kind < 7) { const d = mine.filter(i => i.done && !i.deleted); if (d.length) await p.store.edit(d.map(i => ({ type: 'item', target: i.id, set: { deleted: true }, only_if_done: true }))); }
+      else { p.drop = rnd(4) === 0; await p.store.sync().catch(() => {}); p.drop = false; }
+    }
+    for (let round = 0; round < 2; round++) for (const p of phones) await p.store.sync();
+    const show = p => JSON.stringify([...p.store.view().items.values()].filter(i => i.list === L).sort((a, b) => a.id < b.id ? -1 : 1));
+    check(`game ${game}: all phones agree`, show(phones[0]) === show(phones[1]) && show(phones[1]) === show(phones[2]));
+    check(`game ${game}: nothing lost, nothing doubled`, JSON.parse(show(phones[0])).length === added, { added });
+    check(`game ${game}: nothing left waiting`, phones.every(p => p.store.waiting.length === 0));
+    const fresh = phone('C', () => Date.now()); await fresh.store.sync();
+    check(`game ${game}: a new phone sees the same`, show(fresh) === show(phones[0]));
+  }
+
+  // --- A slow send must not make a phone's own next edit look older. ---
+  const A = tokens.A, now = () => Date.now();
+  const L = id(), X = id();
+  const op = (type, target, set, more = {}) => ({ id: id(), type, target, set, made_at: now(), base: 0, ...more });
+  const send = (ops, t = A, more = {}) => call(server, 'sync', { cursor: 0, epoch: '', now: now(), ops, ...more }, t);
+  await send([op('list', L, { name: 'Edge' }, { create: true }), op('item', X, { text: 'Eggs' }, { create: true, list: L })]);
+  await send([op('item', X, { done: true }, { made_at: now() + 60000 })]);
+  const older = await send([op('item', X, { done: false }, { made_at: now() - 5000 })]);
+  check("a phone's own edits apply in order", older.results[0].status === 'applied' && older.items.find(i => i.id === X).done === false);
+
+  // --- Changing a value you had already seen counts, even if a slow connection made it look newer. ---
+  const seenIt = async (base, epoch) => {
+    const Y = id(), r = await send([op('item', Y, { text: 'Tea' }, { create: true, list: L })]);
+    const late = await send([op('item', Y, { text: 'Green tea' }, { made_at: now() - 5000, base: base ?? r.cursor })], tokens.B, { epoch: epoch ?? r.epoch });
+    return late.results[0].status;
+  };
+  check('a change to a value you had seen counts', await seenIt() === 'applied');
+  check('…but not if you had not seen it', await seenIt(0) === 'newer_kept');
+  check('…nor if what you saw was before a restore', await seenIt(undefined, 'another') === 'newer_kept');
+
+  // --- Bad changes are refused one at a time. ---
+  const good = id();
+  const mixed = await send([op('item', X, { text: '' }), op('item', X, { colour: 'red' }), op('item', X, { done: 'yes' }), op('person', X, { name: 'x' }),
+    op('item', X, { text: 'x'.repeat(501) }), 'nonsense', op('item', id(), { done: true }), op('item', id(), { text: 'orphan' }, { create: true, list: id() }),
+    op('item', good, { text: '  Bread\n and \u0000 butter 🧈 ' }, { create: true, list: L })]);
+  check('bad changes are refused and the good one behind them applies',
+    mixed.results.map(r => r.status).join() === 'rejected,rejected,rejected,rejected,rejected,rejected,gone,gone,applied', mixed.results);
+  check('text is tidied', mixed.items.find(i => i.id === good)?.text === 'Bread and butter 🧈');
+  const twice = op('item', id(), { text: 'Once' }, { create: true, list: L });
+  await Promise.all([1, 2, 3, 4].map(() => send([twice])));
+  check('the same new item sent four times appears once', (await send([])).items.filter(i => i.text === 'Once').length === 1);
+  check('more than 200 changes at once is refused', (await send(Array(201).fill(twice))).status === 422);
+  check('a missing phone clock is refused', (await send([twice], A, { now: null })).status === 422);
+
+  // --- A list limited to chosen people. ---
+  runPhp(`$p = InkLists\\Db::open(getenv('DB')); InkLists\\Db::run($p, "UPDATE lists SET audience = 'chosen' WHERE id = ?", ['${L}']);
+    InkLists\\Db::run($p, "INSERT INTO list_people SELECT '${L}', id FROM people WHERE name = 'A'");`, { DB: server.db });
+  const b = await send([], tokens.B), a = await send([]);
+  check('a limited list is hidden from others', !b.lists.some(l => l.id === L) && !b.items.some(i => i.list === L) && a.lists.some(l => l.id === L));
+  const poke = await send([op('item', X, { done: true }), op('item', id(), { text: 'in' }, { create: true, list: L }), op('list', L, { name: 'mine' })], tokens.B);
+  check('and others cannot change it', poke.results.every(r => r.status === 'rejected' && r.error === 'not_your_list'), poke.results);
+
+  // --- Removed for good after 30 days: a phone that was away still loses the item. ---
+  const away = phone('A', now), busy = phone('A', now), gone = id();
+  await busy.store.edit([{ type: 'item', target: gone, create: true, list: L, set: { text: 'Old' } }]);
+  await busy.store.sync(); await away.store.sync();
+  await busy.store.edit([{ type: 'item', target: gone, set: { deleted: true } }]); await busy.store.sync();
+  const purge = days => JSON.parse(runPhp(`echo json_encode((new InkLists\\Sync(InkLists\\Db::open(getenv('DB')), fn() => InkLists\\Db::nowMs() + ${days} * 86400000))->purge());`, { DB: server.db }));
+  check('removed items are kept for 30 days', purge(29).items === 0);
+  check('and then dropped', purge(31).items >= 1);
+  await away.store.edit([{ type: 'item', target: gone, set: { text: 'Still here?' } }]);
+  await away.store.sync();
+  check('a phone that was away drops it too, and is not stuck', !away.store.view().items.has(gone) && away.store.waiting.length === 0);
+
+  check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(server.log()), server.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
+} finally { await server.stop(); }
+finish('sync');

@@ -1,0 +1,131 @@
+// The real screens in Safari's engine at iPhone size: two family members' phones side by side.
+import { mkdirSync } from 'node:fs';
+import { webkit, devices } from 'playwright';
+import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+
+const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
+const s = await startServer();
+const browser = await webkit.launch();
+const errors = [];
+try {
+  const phone = async (invite, scheme = 'light') => {
+    const ctx = await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url, colorScheme: scheme });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(9000);
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('dialog', d => d.accept());
+    await page.goto(`/#invite=${invite}`);
+    return page;
+  };
+  const join = async (p, name) => {
+    await p.getByRole('heading', { name: `Hello, ${name}` }).waitFor();
+    await p.getByLabel(/New password/).fill(`${name}-password`);
+    await p.getByRole('button', { name: 'Save and open my lists' }).click();
+    await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+  };
+  const item = (p, t) => p.getByRole('checkbox', { name: t, exact: true });
+  const add = async (p, t) => { await p.getByLabel('Add an item').fill(t); await p.getByLabel('Add an item').press('Enter'); await item(p, t).waitFor(); };
+  const ok = async (name, work) => { try { await work(); check(name, true); } catch (e) { check(name, false, String(e).slice(0, 400)); } };
+  const gone = l => l.waitFor({ state: 'detached' });
+  const ticked = (p, t, yes = true) => p.locator(`[role=checkbox][aria-label="${t}"][aria-checked=${yes}]`).waitFor();
+
+  const alex = await phone(inviteOf(admin(s.db, 'add-person', 'Alex', '--admin')));
+  await join(alex, 'Alex');
+  check('the invite is gone from the address', !alex.url().includes('invite'));
+  await alex.screenshot({ path: `${shots}/1-empty.png` });
+  await ok('the Home Screen tip shows, and goes away', async () => { await alex.getByRole('button', { name: 'Got it' }).click(); await gone(alex.getByText('Put InkLists on your Home Screen')); });
+
+  await alex.getByRole('button', { name: 'Settings' }).click();
+  await alex.getByLabel('Name of someone to invite').fill('Robin');
+  await alex.getByRole('button', { name: 'Add' }).click();
+  const url = await alex.locator('dialog code').textContent();
+  check('the invite link points at this site', url.startsWith(`${s.url}/#invite=`));
+  await alex.getByRole('button', { name: 'Close' }).click();
+  await alex.getByText('Robin (invited)').waitFor();
+  const robin = await phone(inviteOf(url), 'dark');
+  await join(robin, 'Robin');
+  await alex.getByRole('button', { name: 'All lists' }).click();
+
+  await alex.getByLabel('New list').fill('Groceries'); await alex.getByLabel('New list').press('Enter');
+  await alex.getByRole('heading', { name: 'Groceries' }).waitFor();
+  for (const t of ['Milk', 'Eggs', 'Oat bran']) await add(alex, t);
+  check('the add box keeps the keyboard up', await alex.getByLabel('Add an item').evaluate(e => e === document.activeElement));
+  await ok('the list appears on the other phone by itself', () => robin.getByRole('button', { name: /Groceries 3 left/ }).click());
+
+  const t0 = Date.now(); await item(robin, 'Milk').click();
+  await ok('a tick reaches the other phone in about 3 seconds', async () => { await ticked(alex, 'Milk'); check('…measured under 4.5 s', Date.now() - t0 < 4500, Date.now() - t0); });
+  await alex.screenshot({ path: `${shots}/2-list.png`, fullPage: true });
+  await ok('Undo unticks', async () => { await robin.getByRole('button', { name: 'Undo' }).click(); await ticked(robin, 'Milk', false); await ticked(alex, 'Milk', false); });
+
+  await add(alex, '<img src=x onerror=alert(1)>');
+  check('typed code is shown as plain text', await alex.locator('#screen img').count() === 0);
+  await alex.getByRole('button', { name: /^Edit <img/ }).click();
+  await alex.screenshot({ path: `${shots}/3-edit.png` });
+  await alex.getByLabel('Edit item').fill('Batteries'); await alex.getByRole('button', { name: 'Save' }).click();
+  await ok('a rename reaches the other phone', () => item(robin, 'Batteries').waitFor());
+
+  // Without a signal
+  await s.stop();
+  await item(alex, 'Eggs').click();
+  await alex.getByRole('button', { name: 'Edit Milk' }).click(); await alex.getByLabel('Edit item').fill('Oat milk'); await alex.getByRole('button', { name: 'Save' }).click();
+  await item(robin, 'Milk').click(); await add(robin, 'Bread');
+  await ok('it says it is offline and what is waiting', () => robin.getByText('Offline. 2 changes will be sent later.').waitFor());
+  await robin.screenshot({ path: `${shots}/4-offline-dark.png`, fullPage: true });
+  await robin.reload();
+  await ok('reopening without a signal still shows the list and the edits', async () => { await ticked(robin, 'Milk'); await item(robin, 'Bread').waitFor(); });
+  await s.start();
+  for (const [p, who] of [[alex, 'Alex'], [robin, 'Robin']]) await ok(`back online, ${who} has everyone's edits`, async () => {
+    await p.evaluate(() => dispatchEvent(new Event('online')));
+    await ticked(p, 'Oat milk'); await ticked(p, 'Eggs'); await item(p, 'Bread').waitFor();
+    await p.locator('#status').waitFor({ state: 'hidden' });
+  });
+
+  await alex.getByRole('button', { name: 'Clear ticked' }).click();
+  await ok('Clear ticked removes them on both phones', async () => { for (const p of [alex, robin]) for (const t of ['Oat milk', 'Eggs']) await gone(item(p, t)); });
+  await alex.getByRole('button', { name: 'Undo' }).click();
+  await ok('Undo brings them back ticked, on both', async () => { for (const p of [alex, robin]) for (const t of ['Oat milk', 'Eggs']) await ticked(p, t); });
+
+  await robin.getByRole('button', { name: 'Edit Bread' }).click(); await robin.getByRole('button', { name: 'Remove' }).click();
+  await gone(item(robin, 'Bread'));
+  await robin.getByRole('button', { name: 'List options' }).click(); await robin.getByRole('button', { name: 'Removed items' }).click();
+  await robin.getByRole('button', { name: 'Restore Bread' }).click();
+  await ok('a removed item can be restored', async () => { await robin.getByText('Nothing was removed').waitFor(); await item(alex, 'Bread').waitFor(); });
+
+  await alex.getByRole('button', { name: 'List options' }).click(); await alex.getByRole('button', { name: 'Rename' }).click();
+  await alex.getByLabel('Rename list').fill('Shopping'); await alex.getByLabel('Rename list').press('Enter');
+  await ok('a list can be renamed', () => alex.getByRole('heading', { name: 'Shopping' }).waitFor());
+  await alex.getByRole('button', { name: 'List options' }).click(); await alex.getByRole('button', { name: 'Archive' }).click();
+  await ok('and archived', async () => { await gone(alex.getByRole('button', { name: /Shopping/ })); await alex.getByRole('button', { name: 'Archived lists' }).click(); });
+  await alex.getByRole('button', { name: /Shopping/ }).click(); await alex.getByText('This list is archived.').waitFor();
+  await alex.getByRole('button', { name: 'List options' }).click(); await alex.getByRole('button', { name: 'Bring back' }).click();
+  await ok('and brought back', () => alex.getByRole('button', { name: /Shopping/ }).waitFor());
+
+  for (const [p, n] of [[alex, 'list screen'], [robin, 'removed screen']]) {
+    const small = await p.evaluate(() => [...document.querySelectorAll('button,input')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 44).map(e => e.outerHTML));
+    check(`everything you tap is big enough (${n})`, small.length === 0, small);
+    check(`nothing runs off the side (${n})`, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+
+  await alex.getByRole('button', { name: 'Settings' }).click();
+  await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).waitFor();
+  await alex.screenshot({ path: `${shots}/5-settings.png`, fullPage: true });
+  await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).click();
+  await ok('a phone signed out from afar shows the sign-in page', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
+  const left = await robin.evaluate(() => new Promise(r => { const o = indexedDB.open('inklists'); o.onsuccess = () => { const q = o.result.transaction('items').objectStore('items').count(); q.onsuccess = () => r(q.result); }; }));
+  check('and the lists are gone from it', left === 0, left);
+  await robin.screenshot({ path: `${shots}/6-signin-dark.png` });
+  await robin.getByLabel('Your name').fill('robin'); await robin.getByLabel('Password').fill('wrong-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
+  await ok('a wrong password says so', () => robin.getByText('do not match').waitFor());
+  await robin.getByLabel('Password').fill('Robin-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
+  await ok('signing back in brings the lists back', () => robin.getByRole('button', { name: /Shopping/ }).waitFor());
+  await robin.getByRole('button', { name: 'Settings' }).click();
+  await robin.getByText('This device', { exact: true }).waitFor();
+  check('a family member does not see the people page', await robin.getByText('Name of someone to invite').count() === 0 && await robin.getByLabel('Name of someone to invite').count() === 0);
+  await robin.getByRole('button', { name: 'Sign out of this device' }).click();
+  await ok('signing out works', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
+
+  check('no script errors', errors.length === 0, errors);
+  check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
+} catch (e) { check('the walk-through finished', false, String(e).slice(0, 900) + '\n' + String(e.stack).match(/screens\.mjs:\d+/)); console.log(errors); }
+finally { await browser.close(); await s.stop(); }
+finish('screens');

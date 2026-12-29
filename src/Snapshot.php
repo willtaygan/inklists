@@ -1,0 +1,81 @@
+<?php
+declare(strict_types=1);
+namespace InkLists;
+
+/**
+ * Closed, checked copies of the live database, made with SQLite's own online copy (never a file copy,
+ * which can miss changes still in the -wal file).
+ */
+final class Snapshot
+{
+    public const KEEP = 14;
+
+    /** @param bool $strip leave out passwords, invites and signed-in devices */
+    public static function take(string $source, string $destination, bool $strip): array
+    {
+        $part = $destination . '.part';
+        foreach ([$part, "{$part}-journal"] as $old) {
+            if (is_file($old)) {
+                unlink($old);
+            }
+        }
+        $from = new \SQLite3($source, SQLITE3_OPEN_READWRITE);
+        $to = new \SQLite3($part);
+        $from->enableExceptions(true);
+        $to->enableExceptions(true);
+        $from->busyTimeout(5000);
+        $from->backup($to);
+        $from->close();
+        $to->exec('PRAGMA journal_mode = DELETE');
+        if ($strip) {
+            $to->exec('PRAGMA secure_delete = ON; BEGIN; DELETE FROM invites; DELETE FROM devices; DELETE FROM login_attempts;
+                UPDATE people SET password_hash = NULL; COMMIT; VACUUM');
+        }
+        $ok = $to->querySingle('PRAGMA integrity_check') === 'ok' && $to->querySingle('SELECT count(*) FROM pragma_foreign_key_check') === 0;
+        $counts = [];
+        foreach (['people', 'lists', 'items'] as $table) {
+            $counts[$table] = $to->querySingle("SELECT count(*) FROM {$table}");
+        }
+        $to->close();
+        if (!$ok) {
+            unlink($part);
+            throw new \RuntimeException('The copy failed its integrity check; the previous copy was kept');
+        }
+        rename($part, $destination);
+        return ['file' => basename($destination), 'sha256' => hash_file('sha256', $destination),
+            'created_at' => gmdate('Y-m-d\TH:i:s\Z'), 'counts' => $counts];
+    }
+
+    /** Full copies stay private on the server; the stripped one is for the laptop to collect. */
+    public static function nightly(string $database, string $privateDir, string $offsiteDir): array
+    {
+        $full = self::take($database, $privateDir . '/inklists-' . gmdate('Y-m-d') . '.sqlite', false);
+        $copies = glob($privateDir . '/inklists-????-??-??.sqlite');
+        sort($copies);
+        foreach (array_slice($copies, 0, -self::KEEP) as $old) {
+            unlink($old);
+        }
+        $offsite = self::take($database, $offsiteDir . '/inklists-offsite.sqlite', true);
+        $manifest = $offsiteDir . '/inklists-offsite.json';
+        file_put_contents("{$manifest}.part", json_encode($offsite, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
+        rename("{$manifest}.part", $manifest);
+        return ['full' => $full, 'offsite' => $offsite, 'kept' => min(count($copies), self::KEEP)];
+    }
+
+    /** Makes a new database from a copy. A new epoch makes every phone start its copy over. */
+    public static function restore(string $copy, string $database): array
+    {
+        if (!is_file($copy)) {
+            throw new \RuntimeException('There is no copy at that path');
+        }
+        foreach (['', '-wal', '-shm'] as $suffix) {
+            if (file_exists($database . $suffix)) {
+                throw new \RuntimeException("{$database}{$suffix} already exists; move it aside first");
+            }
+        }
+        $result = self::take($copy, $database, false);
+        Db::migrate($database);
+        Db::run(Db::open($database), 'UPDATE counter SET epoch = ?', [bin2hex(random_bytes(8))]);
+        return $result['counts'];
+    }
+}

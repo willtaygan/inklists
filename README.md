@@ -1,0 +1,68 @@
+# InkLists
+
+Shared lists for a household, on your own server. Works in the browser on phones and computers, and offline.
+
+- Several lists; add, edit, tick, undo, clear, and restore removed items for 30 days.
+- Everyone's changes show up within a few seconds while a list is open.
+- Edits made offline are sent later and merged item by item.
+- People join with an invite link and choose their own password. A lost phone can be signed out.
+- One small PHP and SQLite app: no build step, no outside services, no tracking.
+- A documented API for other clients. An Android app for e-ink phones is planned.
+
+Everyone on a server sees every list on it, so run one per household.
+
+## Install
+
+You need a server with Ubuntu 24.04, PHP 8.3 (`php8.3-fpm php8.3-sqlite3 php8.3-mbstring`), Python 3, and
+[Caddy](https://caddyserver.com) already serving at least one site from `/etc/caddy/Caddyfile`. That is the only setup tested.
+
+1. Point a DNS record, such as `lists.example.com`, at the server.
+2. On your computer, in a clone of this repo: `bash deploy/pack.sh` makes `build/inklists-package.tar.gz`. Copy it to the server.
+3. On the server, unpack it somewhere only root can write, then:
+
+   ```sh
+   sudo bash inklists/deploy/go-live.sh lists.example.com YourName
+   ```
+
+It prints your invite link. Invite everyone else from Settings. The installer adds one marked block to the Caddyfile, checks that
+your other sites answer as before, and puts the old file back if they do not.
+
+**On an iPhone:** open the link in Safari, choose a password, then Share, Add to Home Screen. Sign in once more there.
+
+## Looking after it
+
+| To | Run on the server |
+|---|---|
+| Upgrade | `sudo bash inklists/deploy/go-live.sh` from the new package |
+| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` |
+| Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
+| Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |
+
+**Copies.** Each night the server keeps a full copy in `/var/lib/inklists/private` (14 nights) and one without passwords in
+`/var/lib/inklists/offsite`. Collect that second one somewhere else: give `go-live.sh` a login name as a third answer, and that
+login may read it. `tools/collect_copy.py` does the collecting on Windows.
+
+**Restore.** Move `lists.sqlite*` out of `/var/lib/inklists/data`, put the copy in that folder owned by `inklists`, then run
+`sudo inklists-admin restore /var/lib/inklists/data/THE-COPY.sqlite`. After restoring a copy without passwords, invite everyone again.
+
+## Good to know
+
+- Two people changing the same thing within a few seconds of each other may see either change win on a slow connection. Everyone
+  still ends up with the same list. The merge rules are explained in `src/Sync.php`, with test cases in `docs/merge-cases.json`.
+- Two people adding "Milk" offline gives two Milks.
+- Open screens ask for news every 3 seconds.
+- Not built: private lists, drag to reorder, notifications, due dates.
+
+## Working on it
+
+- `src/`: the server. `public/index.php`: its only entry point. `public/static/`: the web app. `docs/API.md`: the API.
+- Tests: `npm install`, `npx playwright install webkit`, `npm test`. They use Safari's engine and Microsoft Edge.
+- `bash tests/rehearse.sh` (Windows with WSL, about 2 minutes) tries the real package on a throwaway Ubuntu machine: install, 40
+  edits at once, bad upgrades, rollback, a restore, a reboot, removal. Put two downloads in `build/rehearsal/` first:
+  `ubuntu.tar.gz` (the Ubuntu 24.04 WSL root filesystem, from cloud-images.ubuntu.com) and `caddy.tar.gz` (a `linux_amd64` release
+  from github.com/caddyserver/caddy).
+- A migration that has shipped is never edited; add the next number. The API only gains fields.
+
+Found a security problem? Please report it privately, through this repository's Security tab.
+
+MIT license. See `LICENSE`.

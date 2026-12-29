@@ -1,0 +1,18 @@
+[Unit]
+Description=InkLists nightly copies
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+User=inklists
+Group=inklists
+Environment=INKLISTS_DB=/var/lib/inklists/data/lists.sqlite
+ExecStart=/usr/bin/php /srv/inklists/current/bin/admin.php nightly /var/lib/inklists/private /var/lib/inklists/offsite
+UMask=0027
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/inklists
+PrivateTmp=yes
+PrivateNetwork=yes

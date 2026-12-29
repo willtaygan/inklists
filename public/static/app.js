@@ -1,0 +1,365 @@
+import { Store, IdbStorage, newId } from '/core.js';
+
+const $ = id => document.getElementById(id);
+const screen = $('screen'), toast = $('toast'), dialog = $('dialog');
+/** Build an element. Text is always set as text, never as HTML. */
+function h(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...children.flat().filter(c => c !== null && c !== undefined));
+  return e;
+}
+
+class Refused extends Error { constructor(r) { super(r.message); Object.assign(this, r); } }
+async function api(path, body = {}) {
+  let r;
+  try {
+    r = await fetch(`/api/v1/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    r = { status: r.status, ...await r.json() };
+  } catch { throw new Refused({ status: 0, message: 'There is no connection. Try again when you have a signal.' }); }
+  if (!r.ok) throw new Refused(r);
+  return r;
+}
+
+const storage = new IdbStorage();
+const store = new Store(storage, body => api('sync', body));
+const tabs = 'BroadcastChannel' in window ? new BroadcastChannel('inklists') : null;
+const alone = work => navigator.locks ? navigator.locks.request('inklists-sync', work) : work();
+const deviceName = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad'
+  : /Android/.test(navigator.userAgent) ? 'Android phone' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Computer';
+const isApp = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const signedIn = () => !!store.meta.me && !store.meta.signed_out;
+
+// ---- Keeping in step: every 3 seconds while on screen, at once after an edit, slower when it fails ----
+let timer, running = false, again = false, failures = 0, problem = '';
+async function pump() {
+  if (running) { again = true; return; }
+  if (!signedIn()) return;
+  clearTimeout(timer);
+  running = true;
+  try {
+    do {
+      again = false;
+      const before = store.meta.cursor;
+      const seen = await alone(() => store.sync());
+      for (const id of seen) news.add(id);
+      if (store.meta.cursor !== before) tabs?.postMessage('changed');
+    } while (again);
+    failures = 0; problem = '';
+  } catch (e) {
+    if (e.status === 401) await signedOut();
+    else { failures++; problem = e.status === 0 ? 'Offline' : 'InkLists is not answering'; }
+  } finally {
+    running = false;
+    refresh();
+    if (!document.hidden && signedIn()) timer = setTimeout(pump, failures ? Math.min(30000, 3000 * 2 ** (failures - 1)) : 3000);
+  }
+}
+tabs?.addEventListener('message', async () => { await store.load(); signedIn() ? refresh() : go(); });
+addEventListener('online', pump);
+
+/** This phone was signed out: take the lists off it, but keep unsent edits for the same person. */
+async function signedOut() {
+  await alone(() => storage.wipe({ me: store.meta.me, signed_out: true }, true));
+  await store.load();
+  tabs?.postMessage('changed');
+  go();
+}
+async function enter(person) {
+  await alone(() => storage.wipe({ me: person }, store.meta.me?.id === person.id));
+  await store.load();
+  navigator.storage?.persist?.();
+  history.replaceState(null, '', '/#/');
+  go();
+  pump();
+}
+
+// ---- Edits and Undo ----
+let toastTimer;
+function say(message, undo) {
+  clearTimeout(toastTimer);
+  toast.replaceChildren(h('span', {}, message), ...(undo ? [h('button', { onclick: async () => { toast.hidden = true; await undo(); } }, 'Undo')] : []));
+  toast.hidden = false;
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+}
+async function edit(changes) {
+  let ops;
+  try { ops = await store.edit(changes); } catch { say('This phone could not save that. Free some space and try again.'); throw new Error('not saved'); }
+  tabs?.postMessage('changed');
+  refresh();
+  pump();
+  return ops;
+}
+/** Edit items and offer Undo, which leaves alone anything someone else has changed since. */
+async function editWithUndo(message, changes, back) {
+  const ops = await edit(changes);
+  say(message, () => edit(ops.map(o => ({ type: 'item', target: o.target, set: back, undoes: o.id }))));
+}
+
+// ---- Screens ----
+let refresh = () => {}, news = new Set();
+const settling = new Set(); // just ticked here: stays put long enough to see the line drawn
+const statusLine = () => h('div', { id: 'status', role: 'status', hidden: true });
+function paintStatus() {
+  const n = store.waiting.length, s = $('status');
+  if (!s) return;
+  const text = !problem ? '' : n ? `${problem}. ${n} ${n === 1 ? 'change' : 'changes'} will be sent later.` : `${problem}. Showing what this phone last saw.`;
+  s.hidden = !text;
+  if (s.textContent !== text) s.textContent = text;
+}
+/** Update a list in place, so nothing under a finger is replaced and focus is kept. */
+function patch(ul, rows, make, update) {
+  const old = new Map([...ul.children].map(li => [li.dataset.id, li]));
+  rows.forEach((row, i) => {
+    let li = old.get(row.id);
+    if (!li) { li = make(row); li.dataset.id = row.id; }
+    old.delete(row.id);
+    update(li, row);
+    if (ul.children[i] !== li) ul.insertBefore(li, ul.children[i] ?? null);
+  });
+  for (const li of old.values()) li.remove();
+}
+const byAge = (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1);
+function show(title, ...parts) {
+  document.title = title ? `${title} – InkLists` : 'InkLists';
+  screen.replaceChildren(...parts);
+}
+const back = (to = '#/', label = 'All lists') => h('button', { class: 'link', onclick: () => { location.hash = to; } }, label);
+
+function go() {
+  if (dialog.open) dialog.close();
+  toast.hidden = true;
+  scrollTo(0, 0);
+  const at = location.hash;
+  const [, page, id] = at.split('/');
+  refresh = () => {};
+  if (at.startsWith('#invite=')) return welcome(at.slice(8));
+  if (!signedIn()) return signIn();
+  if (page === 'list') return listScreen(id);
+  if (page === 'removed') return removedScreen(id);
+  if (page === 'archived') return listsScreen(true);
+  if (page === 'settings') return settingsScreen();
+  return listsScreen(false);
+}
+addEventListener('hashchange', go);
+
+function form(onsubmit, button, ...fields) {
+  const error = h('p', { class: 'error', role: 'alert' }), submit = h('button', { class: 'main', type: 'submit' }, button);
+  return h('form', { onsubmit: async e => {
+    e.preventDefault();
+    submit.disabled = true; error.textContent = '';
+    try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { error.textContent = x.message; }
+    submit.disabled = false;
+  } }, ...fields, error, submit);
+}
+function signIn() {
+  show('', h('h1', {}, 'InkLists'), form(
+    async ({ name, password }) => enter((await api('login', { name, password, device: deviceName() })).person), 'Sign in',
+    h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', required: true })),
+    h('label', {}, 'Password', h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true }))),
+  h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
+}
+async function welcome(invite) {
+  show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your invite…'));
+  let name;
+  try { ({ name } = await api('invite/check', { invite })); } catch (e) {
+    return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
+      e.status === 0 ? h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again') : back('#/', 'Go to sign in'));
+  }
+  show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. You will use it with your name to sign in.'), form(
+    async ({ password }) => enter((await api('invite/accept', { invite, password, device: deviceName() })).person), 'Save and open my lists',
+    h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
+    h('label', {}, 'New password, at least 8 characters', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 8, required: true }))));
+}
+
+function addRow(label, placeholder, add) {
+  const input = h('input', { 'aria-label': label, placeholder, maxlength: 500, enterkeyhint: 'done', autocomplete: 'off', autocapitalize: 'sentences' });
+  return h('form', { class: 'add', onsubmit: async e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    try { await add(text); } catch { input.value = text; }
+    input.scrollIntoView({ block: 'nearest' });
+  } }, input, h('button', { class: 'main', type: 'submit', onpointerdown: e => e.preventDefault() }, 'Add'));
+}
+
+function listsScreen(archived) {
+  const ul = h('ul'), empty = h('p', { class: 'soft' }, archived ? 'No archived lists.' : 'No lists yet. Name your first one below, like “Groceries”.');
+  const more = h('button', { class: 'link', onclick: () => { location.hash = '#/archived'; } }, 'Archived lists');
+  const iosTab = !isApp && /iPhone|iPad/.test(navigator.userAgent) && !localStorage.getItem('hint-seen');
+  const hint = iosTab && !archived && h('div', { class: 'hint' }, h('p', {}, h('strong', {}, 'Put InkLists on your Home Screen')),
+    h('p', {}, 'Tap the Share button, then Add to Home Screen. Open it from there and sign in once more. It then works without a signal.'),
+    h('button', { class: 'link', onclick: e => { localStorage.setItem('hint-seen', '1'); e.target.parentElement.remove(); } }, 'Got it'));
+  show(archived ? 'Archived lists' : '',
+    h('div', { class: 'bar' }, archived ? back() : h('span', {}), h('button', { class: 'link', onclick: () => { location.hash = '#/settings'; } }, 'Settings')),
+    h('h1', {}, archived ? 'Archived lists' : 'Lists'), statusLine(), hint || null, ul, empty,
+    ...(archived ? [] : [addRow('New list', 'New list', async name => {
+      const id = newId();
+      await edit([{ type: 'list', target: id, create: true, set: { name: name.slice(0, 80) } }]);
+      location.hash = `#/list/${id}`;
+    }), more]));
+  refresh = () => {
+    paintStatus();
+    const v = store.view(), left = new Map();
+    for (const i of v.items.values()) if (!i.done && !i.deleted) left.set(i.list, (left.get(i.list) ?? 0) + 1);
+    const lists = [...v.lists.values()].filter(l => l.archived === archived).sort(byAge);
+    empty.hidden = lists.length > 0;
+    more.hidden = ![...v.lists.values()].some(l => l.archived);
+    patch(ul, lists, l => h('li', {}, h('button', { class: 'open', onclick: () => { location.hash = `#/list/${l.id}`; } }, h('span'), h('span', { class: 'soft' }))),
+      (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id) ?? 0; a.textContent = l.name; b.textContent = n ? `${n} left` : 'Nothing left'; });
+  };
+  refresh();
+}
+
+function listScreen(id) {
+  if (!store.view().lists.has(id)) {
+    show('', back(), h('p', {}, 'This list is not on this phone yet.'), statusLine());
+    refresh = () => { paintStatus(); if (store.view().lists.has(id)) go(); };
+    return paintStatus();
+  }
+  const title = h('h1'), open = h('ul', { 'aria-label': 'To get' }), done = h('ul', { 'aria-label': 'Ticked' });
+  const mine = () => [...store.view().items.values()].filter(i => i.list === id && !i.deleted).sort(byAge);
+  const clear = h('button', { class: 'link', onclick: () => {
+    const ticked = mine().filter(i => i.done);
+    editWithUndo(`Cleared ${ticked.length} ${ticked.length === 1 ? 'item' : 'items'}`, ticked.map(i => ({ type: 'item', target: i.id, set: { deleted: true }, only_if_done: true })), { deleted: false });
+  } }, 'Clear ticked');
+  const ticked = h('section', {}, h('div', { class: 'bar' }, h('h2', {}, 'Ticked'), clear), done);
+  const note = h('p', { class: 'soft' }, 'This list is archived.');
+  show(store.view().lists.get(id).name, h('div', { class: 'bar' }, back(), h('button', { class: 'link', onclick: () => listMenu(id) }, 'List options')),
+    title, statusLine(), note, open,
+    addRow('Add an item', 'Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), ticked);
+
+  const make = i => {
+    const li = h('li', {}, h('button', { class: 'tick', role: 'checkbox', onclick: () => toggle(i.id) }), h('button', { class: 'words', onclick: () => editItem(i.id) }, h('span')));
+    li.addEventListener('animationend', () => li.classList.remove('news'));
+    return li;
+  };
+  const update = (li, i) => {
+    li.classList.toggle('done', i.done);
+    li.firstChild.setAttribute('aria-checked', i.done);
+    li.firstChild.setAttribute('aria-label', i.text);
+    li.lastChild.setAttribute('aria-label', `Edit ${i.text}`);
+    if (li.lastChild.firstChild.textContent !== i.text) li.lastChild.firstChild.textContent = i.text;
+    if (news.delete(i.id)) li.classList.add('news');
+  };
+  function toggle(itemId) {
+    const i = store.view().items.get(itemId);
+    if (!i) return;
+    if (i.done) return edit([{ type: 'item', target: itemId, set: { done: false } }]);
+    settling.add(itemId);
+    setTimeout(() => { settling.delete(itemId); refresh(); }, 700);
+    return editWithUndo('Ticked', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
+  }
+  refresh = () => {
+    paintStatus();
+    const l = store.view().lists.get(id);
+    if (!l) return go();
+    title.textContent = l.name; note.hidden = !l.archived;
+    const items = mine(), staying = i => !i.done || settling.has(i.id);
+    patch(open, items.filter(staying), make, update);
+    patch(done, items.filter(i => !staying(i)), make, update);
+    ticked.hidden = items.every(staying);
+  };
+  refresh();
+}
+
+function ask(...parts) { dialog.replaceChildren(...parts); dialog.showModal(); }
+const close = () => dialog.close();
+dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
+function editBox(heading, value, max, save, ...others) {
+  const box = h('textarea', { name: 'text', rows: 2, maxlength: max, 'aria-label': heading, enterkeyhint: 'done' });
+  box.value = value;
+  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = box.value.trim(); close(); if (t && t !== value) save(t); } }, box,
+    h('div', { class: 'bar' }, h('button', { class: 'main', type: 'submit' }, 'Save'), h('button', { type: 'button', class: 'link', onclick: close }, 'Cancel'), ...others));
+  box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f.requestSubmit(); } });
+  ask(h('h2', {}, heading), f);
+}
+function editItem(id) {
+  const i = store.view().items.get(id);
+  if (!i) return;
+  editBox('Edit item', i.text, 500, text => edit([{ type: 'item', target: id, set: { text } }]),
+    h('button', { type: 'button', class: 'link danger', onclick: () => { close(); editWithUndo('Removed', [{ type: 'item', target: id, set: { deleted: true } }], { deleted: false }); } }, 'Remove'));
+}
+function listMenu(id) {
+  const l = store.view().lists.get(id);
+  ask(h('h2', {}, l.name), h('ul', {},
+    h('li', {}, h('button', { class: 'open', onclick: () => { close(); editBox('Rename list', l.name, 80, name => edit([{ type: 'list', target: id, set: { name } }])); } }, 'Rename')),
+    h('li', {}, h('button', { class: 'open', onclick: () => { close(); location.hash = `#/removed/${id}`; } }, 'Removed items')),
+    h('li', {}, h('button', { class: 'open', onclick: async () => { close(); await edit([{ type: 'list', target: id, set: { archived: !l.archived } }]); location.hash = '#/'; } }, l.archived ? 'Bring back from archive' : 'Archive'))),
+  h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Close')));
+}
+function removedScreen(id) {
+  const ul = h('ul'), empty = h('p', { class: 'soft' }, 'Nothing was removed in the last 30 days.');
+  show('Removed items', back(`#/list/${id}`, 'Back to list'), h('h1', {}, 'Removed items'), h('p', { class: 'soft' }, 'Kept for 30 days.'), statusLine(), ul, empty);
+  refresh = () => {
+    paintStatus();
+    const rows = [...store.view().items.values()].filter(i => i.list === id && i.deleted && i.deleted_at > Date.now() - 30 * 86400e3).sort((a, b) => b.deleted_at - a.deleted_at);
+    empty.hidden = rows.length > 0;
+    patch(ul, rows, i => h('li', {}, h('span', { class: 'words' }), h('button', { class: 'link', onclick: () => edit([{ type: 'item', target: i.id, set: { deleted: false } }]) }, 'Restore')),
+      (li, i) => { li.firstChild.textContent = i.text; li.lastChild.setAttribute('aria-label', `Restore ${i.text}`); });
+  };
+  refresh();
+}
+
+async function settingsScreen() {
+  const me = store.meta.me, error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
+  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut() : (error.textContent = e.message); } };
+  const leave = act(async () => {
+    await pump();
+    if (store.waiting.length && !confirm(`${store.waiting.length} of your changes have not been sent. Sign out and lose them?`)) return;
+    await api('logout');
+    await alone(() => storage.wipe({}, false)); await store.load(); tabs?.postMessage('changed');
+    location.hash = '#/'; go();
+  });
+  show('Settings', back(), h('h1', {}, 'Settings'), h('p', {}, `Signed in as ${me.name}.`), h('button', { class: 'link', onclick: leave }, 'Sign out of this device'), error, rest);
+  const share = (name, token) => {
+    const url = `${location.origin}/#invite=${token}`;
+    ask(h('h2', {}, `Invite for ${name}`), h('p', {}, 'Send this link to them only. It works once, for 7 days.'), h('p', {}, h('code', {}, url)),
+      h('div', { class: 'bar' }, h('button', { class: 'main', onclick: async e => {
+        if (navigator.share) return navigator.share({ url }).catch(() => {});
+        await navigator.clipboard.writeText(url); e.target.textContent = 'Copied';
+      } }, navigator.share ? 'Share link' : 'Copy link'), h('button', { class: 'link', onclick: close }, 'Close')));
+  };
+  const draw = act(async () => {
+    const here = location.hash;
+    const [{ devices }, people] = await Promise.all([api('devices'), me.is_admin ? api('people').then(r => r.people) : null]);
+    if (location.hash !== here) return;
+    rest.replaceChildren(...(people ? [h('h2', {}, 'People'), h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
+      p.id === me.id ? null : h('button', { class: 'link', onclick: () => person(p) }, 'Options')))),
+    addRow('Name of someone to invite', 'Name of someone to invite', async name => { await act(async () => { const { person: p } = await api('people/add', { name }); share(p.name, p.invite); draw(); })(); })] : []),
+    h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,
+      h('br'), h('small', { class: 'soft' }, d.this_device ? 'This device' : `Last used ${new Date(d.last_seen_at).toLocaleDateString()}`)),
+    d.this_device ? null : h('button', { class: 'link', 'aria-label': `Sign out ${d.person}’s ${d.label}`, onclick: act(async () => { await api('devices/sign-out', { id: d.id }); draw(); }) }, 'Sign out')))));
+  });
+  const person = p => ask(h('h2', {}, p.name), h('ul', {},
+    h('li', {}, h('button', { class: 'open', onclick: () => { close(); act(async () => share(p.name, (await api('people/invite', { id: p.id })).invite))(); } }, p.joined ? 'New password link' : 'New invite link')),
+    h('li', {}, h('button', { class: 'open danger', onclick: () => { close(); if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists and items they added stay.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })(); } }, 'Remove from InkLists'))),
+  h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Close')));
+  await draw();
+}
+
+// ---- Start ----
+let newer = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return clearTimeout(timer);
+  if (newer && !dialog.open) return location.reload(); // an updated app arrived while this was out of sight
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+  pump();
+});
+addEventListener('pageshow', e => { if (e.persisted) pump(); });
+if ('serviceWorker' in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { newer = had; });
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+try {
+  await store.load();
+  go();
+  pump();
+} catch {
+  show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, 'This browser is not letting InkLists save anything. Turn off Private Browsing, then reload.'));
+}

@@ -1,0 +1,23 @@
+# >>> inklists. Managed by caddy-site.sh.
+SITE_HOST {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		-Server
+	}
+	request_body {
+		max_size 2MB
+	}
+	root * /srv/inklists/current/public
+	php_fastcgi unix//run/php/inklists.sock {
+		try_files index.php
+		resolve_root_symlink
+		env REQUEST_URI {http.request.orig_uri}
+	}
+	encode gzip
+	# No access log on purpose: it would record where people connect from.
+}
+# <<< inklists

@@ -1,0 +1,83 @@
+// Logins, invites, devices, the people page, and copies/restores.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { startServer, admin, call, check, finish, inviteOf, id } from './lib.mjs';
+
+const s = await startServer();
+try {
+  const link = admin(s.db, 'add-person', 'Alex', '--admin');
+  check('the invite is a link to the site', /^Alex: http:\/\/localhost\/#invite=[0-9a-f]{48}$/.test(link), link);
+  const invite = inviteOf(link);
+  check('an invite shows whose it is', (await call(s, 'invite/check', { invite })).name === 'Alex');
+  check('a short password is refused', (await call(s, 'invite/accept', { invite, password: 'short', device: 'x' })).error === 'bad_password');
+  const web = await call(s, 'invite/accept', { invite, password: 'correct horse', device: 'iPhone' });
+  const cookie = web.headers.get('set-cookie');
+  check('a browser gets a cookie scripts cannot read, and no token in the reply', /HttpOnly/i.test(cookie) && /SameSite=Strict/i.test(cookie) && web.token === undefined, cookie);
+  check('an invite works once', (await call(s, 'invite/accept', { invite, password: 'correct horse', device: 'x' })).status === 410);
+
+  const jar = { Cookie: cookie.split(';')[0] };
+  check('the cookie signs you in', (await call(s, 'sync', {}, null, jar)).me?.name === 'Alex');
+  check('no login, no lists', (await call(s, 'sync')).status === 401);
+  check('a made-up token is refused', (await call(s, 'sync', {}, 'a'.repeat(64))).status === 401);
+  check('another website is refused', (await call(s, 'sync', {}, null, { ...jar, Origin: 'https://evil.example' })).status === 403);
+  check('a plain web form is refused', (await call(s, 'sync', '{}', null, { ...jar, 'Content-Type': 'text/plain' })).status === 415);
+  check('broken JSON is refused', (await call(s, 'sync', '{', null, jar)).status === 400);
+  check('a huge request is refused', (await call(s, 'sync', JSON.stringify({ x: 'y'.repeat(1100000) }), null, jar)).status === 413);
+  for (const p of ['/../src/Db.php', '/static/app.js', '/index.php', '/.git/config', '/migrations/001_core.sql'])
+    check(`${p} is not served`, (await fetch(s.url + p, { method: 'POST' })).status === 404);
+
+  const app = await call(s, 'login', { name: ' aLEX ', password: 'correct horse', kind: 'app', device: 'E-ink' });
+  check('an app gets a token instead of a cookie', /^[0-9a-f]{64}$/.test(app.token) && !app.headers.get('set-cookie'));
+  const W = app.token;
+  check('devices are listed', (await call(s, 'devices', {}, W)).devices.map(d => d.label).join() === 'iPhone,E-ink');
+
+  const kid = await call(s, 'people/add', { name: 'Robin' }, W);
+  check('the admin can invite', kid.ok && kid.person.invite.length === 48);
+  check('a name can be used once', (await call(s, 'people/add', { name: 'ROBIN' }, W)).status === 409);
+  const R = (await call(s, 'invite/accept', { invite: kid.person.invite, password: 'robin-password', kind: 'app', device: 'R1' })).token;
+  for (const [p, b] of [['people', {}], ['people/add', { name: 'Eve' }], ['people/invite', { id: kid.person.id }], ['people/remove', { id: kid.person.id }]])
+    check(`${p} is for the admin only`, (await call(s, p, b, R)).status === 403);
+  const willDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.label === 'E-ink');
+  check('others see only their own devices', (await call(s, 'devices', {}, R)).devices.every(d => d.person === 'Robin'));
+  check('and cannot sign out yours', (await call(s, 'devices/sign-out', { id: willDevice.id }, R)).status === 404);
+
+  const robinDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.person === 'Robin');
+  await call(s, 'devices/sign-out', { id: robinDevice.id }, W);
+  check('a lost phone is signed out at once', (await call(s, 'sync', {}, R)).status === 401);
+  const R2 = (await call(s, 'login', { name: 'Robin', password: 'robin-password', kind: 'app', device: 'R2' })).token;
+  const again = (await call(s, 'people/invite', { id: kid.person.id }, W)).invite;
+  check('a new invite does not sign anyone out yet', (await call(s, 'sync', {}, R2)).ok);
+  await call(s, 'invite/accept', { invite: again, password: 'robin-new-pass', kind: 'app', device: 'R3' });
+  check('a new password signs out the old devices', (await call(s, 'sync', {}, R2)).status === 401);
+  check('and the old password stops working', (await call(s, 'login', { name: 'Robin', password: 'robin-password', device: 'x' })).status === 401);
+
+  const guesses = await Promise.all(Array.from({ length: 14 }, () => call(s, 'login', { name: 'Robin', password: 'guess', device: 'x' })));
+  check('guessing is stopped after 10 tries', guesses.filter(g => g.status === 429).length >= 4 && (await call(s, 'login', { name: 'Robin', password: 'robin-new-pass', device: 'x' })).status === 429, guesses.map(g => g.status));
+  check('without signing anyone else out', (await call(s, 'sync', {}, W)).ok);
+  check('you cannot remove yourself', (await call(s, 'people/remove', { id: app.person.id }, W)).status === 422);
+
+  // Copies and restore
+  const L = id();
+  await call(s, 'sync', { now: Date.now(), ops: [{ id: id(), type: 'list', target: L, create: true, set: { name: 'Camping' }, made_at: Date.now(), base: 0 },
+    { id: id(), type: 'item', target: id(), list: L, create: true, set: { text: 'Tent pegs' }, made_at: Date.now(), base: 0 }] }, W);
+  const [priv, off] = [`${s.dir}/private`, `${s.dir}/offsite`]; mkdirSync(priv); mkdirSync(off);
+  for (let d = 1; d <= 20; d++) writeFileSync(`${priv}/inklists-2020-01-${String(d).padStart(2, '0')}.sqlite`, 'old');
+  const night = JSON.parse(admin(s.db, 'nightly', priv, off));
+  check('14 private copies are kept', night.kept === 14 && !existsSync(`${priv}/inklists-2020-01-07.sqlite`) && existsSync(`${priv}/inklists-2020-01-08.sqlite`));
+  const copy = readFileSync(`${off}/inklists-offsite.sqlite`), man = JSON.parse(readFileSync(`${off}/inklists-offsite.json`));
+  check('the copy matches its description', man.sha256 === createHash('sha256').update(copy).digest('hex') && man.counts.items === 1);
+  check('the off-server copy holds no passwords or logins', !copy.includes('$argon2id$') && !copy.includes(createHash('sha256').update(W).digest('hex')));
+  check('and the private one does (so that check can fail)', readFileSync(`${priv}/${night.full.file}`).includes('$argon2id$'));
+
+  const db2 = `${s.dir}/restored.sqlite`;
+  admin(db2, 'restore', `${off}/inklists-offsite.sqlite`);
+  let refused = false; try { admin(db2, 'restore', `${off}/inklists-offsite.sqlite`); } catch { refused = true; }
+  check('restore never overwrites a database', refused);
+  check('a restored copy needs a new invite', admin(db2, 'people').includes('"joined":0'));
+  check('and gives one', admin(db2, 'invite', 'alex').includes('#invite='));
+  check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":1,"to":1}');
+  await call(s, 'logout', {}, W);
+  check('signing out works', (await call(s, 'sync', {}, W)).status === 401);
+  check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
+} finally { await s.stop(); }
+finish('login');
