@@ -72,6 +72,9 @@ class JourneyTest {
         signIn("wrong"); see("do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
         signIn("A-password"); see("No lists yet")
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
+        // Private at first, and shared at once, before the server can have heard of it by itself.
+        see("Only you can see this list."); shot("25-only-you"); press("Share"); see("Nobody else sees this list."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected(); phone.onNode(isToggleable()).assertDoesNotExist()
+        press("Chosen people"); press("Save"); see("Choose at least one person"); tick("B"); shot("26-shared-with"); press("Save"); see("Saved. Shared with: Chosen people."); onList(); phone.onNodeWithText("Only you", substring = true).assertDoesNotExist()
         press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); onList()
         see("Bread")
         // Completed items are hidden at first, and Undo is there at once.
@@ -98,9 +101,15 @@ class JourneyTest {
         press("Undo"); ticked("Oat bran", false)
         pencil("Oat bran"); see("Edit item"); shot("04-edit"); back(); see("New"); ticked("Oat bran", false)
         back(); see("New list"); press("Groceries"); see("Oat bran"); phone.onNodeWithText("New").assertDoesNotExist()
-        listSettings(); shot("05-options"); press("Restore removed items"); see("Milk"); shot("06-removed"); settle(); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Restored “Milk”. It is under Completed.")
+        listSettings(); press("Restore removed items"); see("Milk"); shot("06-removed"); settle(); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Restored “Milk”. It is under Completed.")
         back(); see("Archive list"); back(); see("Milk"); sent()
         back(); shot("07-lists")
+    }
+    /** Somebody else's list: who sees it, and nothing to press. Then change our own to everyone. */
+    @Test fun step2a_sharing() {
+        press("Library books"); listSettings(); see("Everyone"); press("Shared with"); see("B made this list. You can’t change who sees it."); phone.onNodeWithText("Save").assertDoesNotExist(); shot("27-shared-by-another"); back(); see("Archive list"); back(); onList(); back()
+        press("Groceries"); listSettings(); see("Chosen people"); shot("05-options"); press("Shared with"); see("Only the people you choose."); box("B").assertIsOn(); box("C").assertIsOff()
+        press("Everyone"); phone.onNode(isToggleable()).assertDoesNotExist(); press("Save"); see("Saved. Shared with: Everyone."); see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
@@ -121,6 +130,7 @@ class JourneyTest {
     @Test fun step3_offlineEdits() {
         see("Offline"); press("Groceries"); addItems("Batteries"); see("1 change will be sent later")
         tick("Eggs"); ticked("Eggs", true); see("2 changes will be sent later"); shot("08-offline")
+        listSettings(); press("Shared with"); see("There is no connection. Try again when you have a signal."); press("Try again"); see("There is no connection"); back(); see("Archive list")
     }
     @Test fun step4_stillThereAfterARestart() {
         see("Offline. 2 changes will be sent later"); press("Groceries"); see("Batteries"); ticked("Eggs", true); assertEquals(2, waiting())
@@ -171,6 +181,17 @@ class JourneyTest {
         refused("Rope"); see("Not saved"); see("Rope"); phone.onNodeWithText("Lamp oil").assertDoesNotExist()
     }
     @Test fun step7d_stillNotSavedAfterARestart() { see("Not saved"); see("Rope"); press("OK"); see("New list"); phone.onNodeWithText("Rope").assertDoesNotExist() }
+    @Test fun step7e_offlineInTwoLists() {
+        see("Offline"); press("Hardware store"); addItems("Hinges"); back(); press("Groceries"); addItems("Kept one"); see("2 changes will be sent later")
+    }
+    /** Meanwhile the first of them was taken away. Its page is open when the phone hears of it, with an item half typed. */
+    @Test fun step7f_listTakenAway() {
+        see("Offline"); press("Hardware store"); see("Hinges"); press("Add"); type("Item", "Half typed")
+        File(phone.activity.filesDir, "ready").writeText("1")
+        phone.waitUntil(60_000) { phone.onAllNodes(hasText("Not saved")).fetchSemanticsNodes().isNotEmpty() }
+        see("Hinges (Hardware store)"); see("“Hardware store” is no longer shared with you."); phone.onNodeWithText("Kept one", substring = true).assertDoesNotExist(); shot("28-taken-away")
+        press("OK"); see("New list"); phone.onNodeWithText("Hardware store").assertDoesNotExist(); assertEquals(0, waiting())
+    }
     @Test fun step8_longListAndSettings() {
         press("Camping"); see("Item 1"); shot("10-long-list"); sameHeights()
         // A long item is whole in Edit, and its box stays above the keyboard, so what is typed is in sight.

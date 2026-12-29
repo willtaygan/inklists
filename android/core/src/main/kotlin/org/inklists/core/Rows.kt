@@ -15,6 +15,8 @@ data class ListRow(
     val id: String,
     val name: String,
     val archived: Boolean = false,
+    /** `me`, `everyone` or `chosen`. Null: kept here since before lists could be private, so everyone. */
+    val shared: String? = null,
     @SerialName("created_at") val createdAt: Long = 0,
     val rev: Long = 0,
 )
@@ -69,7 +71,16 @@ data class SyncReply(
     val items: List<ItemRow>,
     val me: Person? = null,
     val results: List<Result> = emptyList(),
+    /** Every list this person may see now. Null from a server that does not know private lists yet. */
+    @SerialName("list_ids") val listIds: List<String>? = null,
 )
+
+@Serializable
+data class Sees(val id: String, val name: String, val sees: Boolean)
+
+/** Who sees a list. [people]: everybody when this person [canChange] it, otherwise only those who see it. */
+@Serializable
+data class Sharing(val shared: String, val maker: String, @SerialName("can_change") val canChange: Boolean, val people: List<Sees>)
 
 /** What this phone knows about itself. `token` is already encrypted when it gets here. */
 @Serializable

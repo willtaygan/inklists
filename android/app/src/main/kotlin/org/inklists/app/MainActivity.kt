@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.platform.LocalView
 import com.mudita.mmd.ThemeMMD
+import org.inklists.core.ListRow
 import org.inklists.core.View
 import org.inklists.core.newId
 
@@ -52,6 +53,15 @@ class Nav(private val app: InkLists, private val visits: MutableState<List<Strin
     /** Leave [visit], and [pages] - 1 before it, once its edit is saved. Does nothing if the person has already left. */
     fun backFrom(visit: String, pages: Int = 1) { if (here == visit) repeat(pages) { back() } }
     fun homeFrom(visit: String) { if (here == visit) while (canGoBack) back() }
+    /** Close the pages of [lists], which are no longer here, and whatever was opened from them. Returns the list whose page was open. */
+    fun close(lists: List<ListRow>): ListRow? {
+        fun of(visit: String) = lists.firstOrNull { it.id == visit.substringBeforeLast('@').substringAfter('/') }
+        val first = visits.value.indexOfFirst { of(it) != null }
+        if (first < 1) return null
+        val list = of(visits.value[first])
+        while (visits.value.size > first) leave()
+        return list
+    }
     /** Swap this page for another, as when a new list has been named. */
     fun replace(visit: String, page: String) { if (here == visit) { leave(); visits.value += visit(page) } }
 }
@@ -109,6 +119,11 @@ private fun SignedIn(app: InkLists, view: View) {
     val kept = rememberSaveableStateHolder()
     val nav = remember { Nav(app, visits, kept::removeState) }
     val stray = strayBack()
+    LaunchedEffect(app.unshared) {
+        if (app.unshared.isEmpty()) return@LaunchedEffect
+        nav.close(app.unshared.filter { it.id !in app.store.view.value.lists })?.let { app.notice = "“${it.name}” is no longer shared with you." }
+        app.unshared = emptyList()
+    }
     if (view.lost.isNotEmpty()) return LostPage(app, view) // first, whatever page this is; Back leaves the app and it is still there
     BackHandler(nav.canGoBack) { if (!stray()) nav.back() }
     val id = nav.page.substringAfter('/')
@@ -123,6 +138,7 @@ private fun SignedIn(app: InkLists, view: View) {
             "add" -> AddPage(app, view, nav, id)
             "item" -> ItemPage(app, view, nav, id)
             "options" -> OptionsPage(app, view, nav, id)
+            "sharing" -> SharingPage(app, view, nav, id)
             "rename" -> RenamePage(app, view, nav, id)
             "removed" -> RemovedPage(app, view, nav, id)
         }

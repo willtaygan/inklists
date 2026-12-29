@@ -108,8 +108,10 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
             all("items", ItemRow.serializer()).map { it.second }, all("waiting", Kept.serializer()).map { Waiting(it.first, it.second) }, all("refused", Kept.serializer()).map { it.second })
     }
     override suspend fun add(edits: List<Kept>) = tx { edits.map { Waiting(put("waiting", null, Kept.serializer(), it), it) } }
-    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept>): Unit = tx {
+    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept>, dropLists: List<String>, dropItems: List<String>): Unit = tx {
         if (reset) { delete("lists", null, null); delete("items", null, null) }
+        for (id in dropLists) delete("lists", "id = ?", arrayOf(id))
+        for (id in dropItems) delete("items", "id = ?", arrayOf(id))
         for (l in lists) put("lists", l.id, ListRow.serializer(), l)
         for (i in items) put("items", i.id, ItemRow.serializer(), i)
         for (k in sent) delete("waiting", "id = $k", null)

@@ -27,6 +27,64 @@ class ServerTest {
         Change("item", target, set.associate { (k, v) -> k to if (v is Boolean) JsonPrimitive(v) else JsonPrimitive(v.toString()) }, create, list, onlyIfDone)
     private fun newList(id: String, name: String) = Change("list", id, mapOf("name" to JsonPrimitive(name)), create = true)
 
+    /** New lists are private. */
+    private suspend fun share(who: String, list: String, with: JsonElement = JsonPrimitive("everyone")) = api.share(url, tokens.getValue(who), list, with)
+    private suspend fun id(name: String) = api.sync(url, tokens.getValue(name), SyncRequest("", 0, 0, emptyList())).me!!.id
+    private suspend fun only(vararg people: String) = JsonArray(people.map { JsonPrimitive(id(it)) })
+
+    @Test fun `a list is private until it is shared, also one just made here`() = runBlocking {
+        val a = Phone("A"); val b = Phone("B"); val c = Phone("C"); val l = newId(); b.store.sync(); c.store.sync()
+        a.store.edit(listOf(newList(l, "Presents"), item(newId(), "text" to "Scarf", create = true, list = l)))
+        assertEquals("before it is sent", "me", a.store.view.value.lists.getValue(l).shared)
+        a.store.sync(); b.store.sync(); assertEquals("me", a.store.view.value.lists.getValue(l).shared); assertFalse(l in b.store.view.value.lists)
+        val asks = api.sharing(url, tokens.getValue("A"), l); assertTrue(asks.canChange); assertEquals("me", asks.shared); assertEquals(listOf("A"), asks.people.filter { it.sees }.map { it.name })
+        assertEquals(404, (runCatching { api.sharing(url, tokens.getValue("B"), l) }.exceptionOrNull() as Refused).status)
+        share("A", l, only("B")); for (p in listOf(a, b, c)) p.store.sync()
+        assertEquals("chosen", a.store.view.value.lists.getValue(l).shared); assertEquals(listOf("Scarf"), b.items.values.filter { it.list == l }.map { it.text }); assertFalse(l in c.store.view.value.lists)
+        val hears = api.sharing(url, tokens.getValue("B"), l); assertFalse(hears.canChange); assertEquals("A", hears.maker); assertEquals(listOf("A", "B"), hears.people.map { it.name })
+        assertEquals("not_your_list", (runCatching { share("B", l) }.exceptionOrNull() as Refused).error)
+    }
+
+    @Test fun `access taken away while offline costs no other edit, and the lost ones are told`() = runBlocking {
+        val a = Phone("A"); val b = Phone("B"); val l = newId(); val own = newId(); val milk = newId(); val nails = newId()
+        a.store.edit(listOf(newList(l, "Groceries"), item(milk, "text" to "Milk", create = true, list = l))); a.store.sync(); share("A", l, only("B"))
+        b.store.edit(listOf(newList(own, "Shed"))); b.store.sync(); assertTrue(milk in b.items)
+        // B is offline: the edits to the lost list come first, and there are more than one request holds.
+        b.store.edit(listOf(item(milk, "done" to true)) + List(230) { item(newId(), "text" to "g$it", create = true, list = l) } + item(nails, "text" to "Nails", create = true, list = own))
+        share("A", l, JsonPrimitive("me"))
+        val heard = Heard(); b.store.sync(heard = heard)
+        val v = b.store.view.value
+        assertEquals(0, v.waiting); assertEquals(listOf("Groceries"), heard.unshared.map { it.name }); assertFalse(l in v.lists); assertTrue("nothing of it is left on the phone", v.items.values.none { it.list == l })
+        assertEquals(231, v.lost.size); assertTrue("Milk (Groceries), completed" in v.lost); assertTrue("g229 (Groceries)" in v.lost); assertTrue(v.lost.none { "Nails" in it })
+        assertEquals("Nails", Phone("B").also { it.store.sync() }.items.getValue(nails).text)
+        a.store.sync(); assertFalse(a.items.getValue(milk).done); assertEquals(1, a.items.values.count { it.list == l })
+    }
+
+    @Test fun `given, taken and given again, everything is back and nothing is called new`() = runBlocking {
+        val a = Phone("A"); val b = Phone("B"); val c = Phone("C"); val l = newId(); val milk = newId(); val eggs = newId(); val seen = mutableSetOf<String>()
+        a.store.edit(listOf(newList(l, "Groceries"), item(milk, "text" to "Milk", create = true, list = l), item(eggs, "text" to "Eggs", create = true, list = l))); a.store.sync(); b.store.sync()
+        suspend fun hear(p: Phone, n: Int) { seen.clear(); p.store.sync(seen); assertEquals(n, p.items.values.count { it.list == l }) }
+        share("A", l, only("B")); hear(b, 2); assertTrue("a whole new list", seen.isEmpty())
+        share("A", l, only("B", "C")); hear(b, 2); assertTrue("sent again for C, but the same", seen.isEmpty()); hear(c, 2)
+        a.store.edit(listOf(item(milk, "text" to "Oat milk"))); a.store.sync(); hear(b, 2); assertEquals(setOf(milk), seen)
+        share("A", l, JsonPrimitive("me")); hear(b, 0)
+        a.store.edit(listOf(item(eggs, "done" to true))); a.store.sync(); hear(b, 0)
+        share("A", l); hear(b, 2); assertTrue(b.items.getValue(eggs).done); assertEquals("Oat milk", b.items.getValue(milk).text); assertEquals("everyone", b.store.view.value.lists.getValue(l).shared)
+        b.store.edit(listOf(item(milk, "done" to true))); b.store.sync(); a.store.sync(); assertTrue(a.items.getValue(milk).done)
+    }
+
+    @Test fun `starting the copy over keeps unsent edits`() = runBlocking {
+        val a = Phone("A"); val l = newId(); val jam = newId(); a.store.edit(listOf(newList(l, "Groceries"))); a.store.sync()
+        // Every request asks from the start, so every reply says: forget what you have, here is all of it.
+        var resets = 0
+        val p = Store(MemoryStorage()) { m, r -> api.sync(m.server, m.token!!, r.copy(cursor = 0)).also { if (it.reset) resets++ } }
+        p.enter(url, tokens.getValue("A"), Person("?", "A")); p.sync()
+        p.edit(List(210) { item(newId(), "text" to "n$it", create = true, list = l) } + item(jam, "text" to "Jam", create = true, list = l))
+        p.sync(); assertEquals(3, resets); assertEquals("Jam", p.view.value.items.getValue(jam).text)
+        assertEquals(0, p.view.value.waiting); assertEquals(emptyList<String>(), p.view.value.lost)
+        a.store.sync(); assertEquals(211, a.items.values.count { it.list == l })
+    }
+
     @Test fun `every case in merge-cases json`() = runBlocking {
         val cases = Json.parseToJsonElement(File(System.getenv("INKLISTS_TEST_CASES")).readText()).jsonObject.getValue("cases").jsonArray.map { it.jsonObject }
         val failed = mutableListOf<String>()
@@ -36,6 +94,7 @@ class ServerTest {
             val phones = names.associateWith { n -> Phone(n) { System.currentTimeMillis() + wrong.getValue(n) } }
             val l = newId(); val x = newId()
             phones.getValue("A").store.edit(listOf(newList(l, "Groceries"), item(x, "text" to "Milk", create = true, list = l)))
+            phones.getValue("A").store.sync(); share("A", l)
             for (p in phones.values) p.store.sync()
             val undo = mutableMapOf<String, List<Change>>()
             for (s in c.getValue("steps").jsonArray.map { it.jsonObject }) {
@@ -77,6 +136,7 @@ class ServerTest {
             val phones = names.map { n -> val off = (rnd.nextInt(3) - 1) * 3_600_000L; Phone(n) { System.currentTimeMillis() + off } }
             val l = newId()
             phones[0].store.edit(listOf(newList(l, "Game $game")))
+            phones[0].store.sync(); share("A", l)
             for (p in phones) p.store.sync()
             var added = 0
             repeat(70) { step ->

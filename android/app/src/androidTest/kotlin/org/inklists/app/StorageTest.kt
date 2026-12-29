@@ -72,6 +72,14 @@ class StorageTest {
         s.wipe(meta, keepWaiting = false); assertTrue(s.read().refused.isEmpty()); s.close()
     }
 
+    @Test fun takesAwayOnlyTheListsNoLongerShared() = runBlocking {
+        val s = SqliteStorage(context, name); fun row(n: String, l: String) = ItemRow(n, l, "Eggs")
+        s.add(listOf(edit(1))); s.commit(false, listOf(ListRow("a", "A"), ListRow("b", "B")), listOf(row("1", "a"), row("2", "b"), row("3", "a")), emptyList(), meta, false)
+        s.commit(false, listOf(ListRow("c", "C", shared = "chosen")), listOf(row("4", "c")), emptyList(), meta, false, dropLists = listOf("a"), dropItems = listOf("1", "3"))
+        s.close(); val r = SqliteStorage(context, name).run { read().also { close() } }
+        assertEquals(setOf("b", "c"), r.lists.map { it.id }.toSet()); assertEquals(setOf("2", "4"), r.items.map { it.id }.toSet()); assertEquals(1, r.waiting.size); assertEquals("chosen", r.lists.single { it.id == "c" }.shared)
+    }
+
     @Test fun opensTheFileOfVersion03() = runBlocking {
         SqliteStorage(context, name).apply { add(listOf(edit(1))); commit(false, emptyList(), emptyList(), emptyList(), meta, false); tx { execSQL("DROP TABLE refused"); version = 1 }; close() }
         val s = SqliteStorage(context, name); assertEquals(1, s.read().waiting.size); assertEquals(meta, s.read().meta); assertFalse(s.lost); s.close()

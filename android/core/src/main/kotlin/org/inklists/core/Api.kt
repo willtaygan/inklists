@@ -5,6 +5,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -49,6 +50,12 @@ class Api(private val device: String, private val timeoutMs: Int = 15_000) {
 
     suspend fun sync(server: String, token: String, request: SyncRequest): SyncReply =
         read { json.decodeFromJsonElement(call(server, "sync", json.encodeToJsonElement(request).jsonObject, token)) }
+
+    suspend fun sharing(server: String, token: String, list: String): Sharing =
+        read { json.decodeFromJsonElement(call(server, "lists/sharing", buildJsonObject { put("id", list) }, token)) }
+
+    /** [with]: "me", "everyone", or the ids of the people chosen. */
+    suspend fun share(server: String, token: String, list: String, with: JsonElement) { call(server, "lists/share", buildJsonObject { put("id", list); put("with", with) }, token) }
 
     private fun signedIn(r: JsonObject) = SignedIn(text(r, "token"), read { json.decodeFromJsonElement(r.getValue("person")) })
     private fun text(r: JsonObject, key: String) = (r[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw strange(200)

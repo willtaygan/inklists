@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
@@ -27,9 +28,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mudita.mmd.components.checkbox.TriStateCheckboxMMD
+import com.mudita.mmd.components.radio_button.RadioButtonMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import org.inklists.core.*
 
@@ -221,7 +224,14 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
         if (list.archived) Notice("This list is archived.")
         if (open.isEmpty() && completed.isEmpty()) Words("Nothing on this list yet.")
         val show = app.showCompleted
-        Rows(listOf(open.map { it.id }, completed.isEmpty(), show, if (show) completed.map { it.id } else null, list.archived, app.problem.isEmpty(), app.notice)) {
+        val alone = list.shared == "me" && open.isEmpty() && completed.isEmpty()
+        Rows(listOf(alone, open.map { it.id }, completed.isEmpty(), show, if (show) completed.map { it.id } else null, list.archived, app.problem.isEmpty(), app.notice)) {
+            if (alone) item {
+                Row(Modifier.fillMaxWidth().lineBelow().heightIn(min = rowHeight()), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Words("Only you can see this list.") }
+                    Press("Share", "Share this list") { nav.open("sharing/$id") }
+                }
+            }
             // No keys: with them, completing the top row would scroll the list down after it.
             items(open) { ItemLine(app, nav, it) }
             fun last() = item { BigRow("List settings") { nav.open("options/$id") } }
@@ -306,10 +316,72 @@ fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
         Notice(app.notice)
         Words(list.name, bold = true)
         HorizontalLine()
-        BigRow("Rename list") { nav.open("rename/$id") }
+        BigRow("Rename list", about = "Everyone who sees it gets the new name.") { nav.open("rename/$id") }
+        BigRow("Shared with", about = SHARED[list.shared]?.first ?: "See who can see this list.") { nav.open("sharing/$id") }
         BigRow("Restore removed items", about = "Items removed in the last 30 days.") { nav.open("removed/$id") }
         BigRow(if (list.archived) "Bring back from archive" else "Archive list", about = if (list.archived) "Puts it among your lists again." else "Puts this list away. Nothing is deleted.", opens = false) {
             if (!saving) app.edit(null, listOf(Change("list", id, mapOf("archived" to JsonPrimitive(!list.archived)))), here, Saving())
+        }
+    }
+}
+
+/** In the web app's words. Null, kept since before lists could be private: not known until the server sends the list again. */
+private val SHARED = linkedMapOf("me" to ("Just me" to "Nobody else sees this list."), "everyone" to ("Everyone" to "Also people who join later."), "chosen" to ("Chosen people" to "Only the people you choose."))
+
+/** Who sees a list. Asked and changed on the server, so it needs a signal, and nothing changes before Save. */
+@Composable
+fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
+    val list = view.lists[id] ?: return Page("Shared with", onBack = nav::back) { Words("This list is not on this phone. It may be new, or no longer shared with you.") }
+    val scope = rememberCoroutineScope()
+    val here = remember { nav.here }
+    var now by remember { mutableStateOf<Sharing?>(null) }
+    var with by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    var error by remember { mutableStateOf(Say()) }
+    var busy by remember { mutableStateOf(false) }
+    fun ask(work: suspend () -> Unit) {
+        if (busy) return
+        busy = true; error = Say()
+        scope.launch { try { work() } catch (e: Refused) { error = Say(e.message) }; busy = false }
+    }
+    fun load() = ask { app.sharing(id).let { s -> with = s.shared; chosen = s.people.filter { it.sees }.map { it.id }.toSet(); now = s } }
+    LaunchedEffect(Unit) { load() }
+    val s = now
+    val others = s?.people?.filter { it.id != view.meta.me?.id } ?: emptyList()
+    fun save() {
+        val people = others.map { it.id }.filter { it in chosen }
+        if (with == "chosen" && people.isEmpty()) { error = Say("Choose at least one person, or Just me."); return }
+        ask {
+            app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
+            nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(with).first}."
+        }
+    }
+    Page("Shared with", onBack = nav::back, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false) null else ({
+        OtherButton("Cancel", nav::back)
+        if (s != null) MainButton(if (busy) "Saving…" else "Save", ::save) else MainButton(if (error.text.isEmpty()) "Loading…" else "Try again", ::load)
+    })) {
+        Words(list.name, bold = true)
+        HorizontalLine()
+        if (s == null) { if (error.text.isEmpty()) Words("Loading…"); return@Page }
+        if (!s.canChange) {
+            Words("${s.maker} made this list. You can’t change who sees it.")
+            Words("These people see it:")
+            for (p in s.people) Words(p.name, bold = true)
+            return@Page
+        }
+        if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.isAdmin == true) "To invite someone, open InkLists in a web browser on a computer or another phone." else "Ask the person who runs your family’s InkLists to invite them.")
+        for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
+            Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                RadioButtonMMD(with == value, onClick = null)
+                TwoLines(words.first, words.second, Modifier.weight(1f))
+            }
+        }
+        // Last, so that they come and go without moving anything.
+        if (with == "chosen") for (p in others) {
+            Row(Modifier.fillMaxWidth().toggleable(p.id in chosen, role = Role.Checkbox) { chosen = if (it) chosen + p.id else chosen - p.id }.lineBelow().height(rowHeight()).padding(start = SIDE + 32.dp, end = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                TriStateCheckboxMMD(ToggleableState(p.id in chosen), onClick = null)
+                TextMMD(p.name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

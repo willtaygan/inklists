@@ -22,9 +22,9 @@ data class Moment(val wall: Long, val up: Long = 0, val boot: Int = -1)
 @Serializable
 data class About(val text: String? = null, val list: String? = null)
 
-/** An edit as kept on the phone: the edit, and when it was made by the time since the phone started. */
+/** An edit as kept on the phone: the edit, and when it was made by the time since the phone started. [status]: why it was refused. */
 @Serializable
-data class Kept(val op: Op, val up: Long = 0, val boot: Int = -1, val about: About? = null)
+data class Kept(val op: Op, val up: Long = 0, val boot: Int = -1, val about: About? = null, val status: String? = null)
 
 class Waiting(val key: Long, val kept: Kept) { val op get() = kept.op }
 /** [refused]: edits the server could not keep, until the person has read them: this phone may hold the only copy. */
@@ -34,8 +34,8 @@ class Saved(val meta: Meta, val lists: List<ListRow>, val items: List<ItemRow>, 
 interface Storage {
     suspend fun read(): Saved
     suspend fun add(edits: List<Kept>): List<Waiting>
-    /** [forgetBases]: the revisions the waiting edits were based on mean nothing any more, so set each `base` to 0. */
-    suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept> = emptyList())
+    /** [dropLists] and [dropItems] leave the phone before [lists] and [items] come in. [forgetBases]: the revisions the waiting edits were based on mean nothing any more, so set each `base` to 0. */
+    suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept> = emptyList(), dropLists: List<String> = emptyList(), dropItems: List<String> = emptyList())
     /** The person has read these refused edits. */
     suspend fun forget(refused: List<String>)
     /** Signing in or out: take the lists off this phone. Kept edits forget their bases; without [keepWaiting] the refused ones go too. */
@@ -58,22 +58,22 @@ class Edited(val ops: List<Op>, val undo: List<Change>)
 
 /** What to show: the server's rows with this phone's waiting edits on top. */
 class View(val meta: Meta, val lists: Map<String, ListRow>, val items: Map<String, ItemRow>, val waiting: Int, val refused: List<Kept> = emptyList()) {
-    /** What the server could not keep, in words, one for each item or list. Removing what is gone lost nothing. */
+    /** What the server could not keep, in words, one for each item or list. Removing what is gone lost nothing; a removal that was rejected did not happen. */
     val lost: List<String> = refused.groupBy { it.op.target }.values.mapNotNull { edits ->
         val set = edits.flatMap { it.op.set.entries }.associate { it.key to (it.value as? JsonPrimitive) }
         fun on(k: String) = set[k]?.content == "true"
-        if (on("deleted")) return@mapNotNull null
+        if (on("deleted") && edits.none { it.status == "rejected" }) return@mapNotNull null
         val isItem = edits.first().op.type == "item"
         val name = (set["text"] ?: set["name"])?.content ?: edits.firstNotNullOfOrNull { it.about?.text } ?: if (isItem) "An item" else "A list"
         val list = edits.firstNotNullOfOrNull { it.about?.list }.takeIf { isItem }
-        name + (if (list != null) " ($list)" else "") + (if (on("done")) ", completed" else "") + if (on("archived")) ", archived" else ""
+        name + (if (list != null) " ($list)" else "") + (if (on("done")) ", completed" else "") + (if (on("deleted")) ", removed" else "") + if (on("archived")) ", archived" else ""
     }
     /** What signing out, or in as somebody else, would drop: not sent yet, or refused and not read yet. */
     val unsaved get() = waiting + lost.size
 }
 
-/** What a sync has to tell the person, besides [View.lost]: whether an undo was left out. */
-class Heard { var undoLeftOut = false }
+/** What a sync has to tell the person, besides [View.lost]: whether an undo was left out, and the lists no longer shared with them. */
+class Heard { var undoLeftOut = false; val unshared = mutableListOf<ListRow>() }
 
 fun Kept.noBase() = copy(op = op.copy(base = 0))
 
@@ -86,7 +86,7 @@ private fun overlay(lists: MutableMap<String, ListRow>, items: MutableMap<String
     if (op.type == "list") {
         val row = lists[op.target]
         if (op.create) {
-            if (row == null) lists[op.target] = ListRow(op.target, text("name") ?: "", flag("archived") ?: false, op.madeAt)
+            if (row == null) lists[op.target] = ListRow(op.target, text("name") ?: "", flag("archived") ?: false, "me", op.madeAt)
         } else if (row != null) {
             lists[op.target] = row.copy(name = text("name") ?: row.name, archived = flag("archived") ?: row.archived)
         }
@@ -211,12 +211,22 @@ class Store(
                 throw e
             }
             val me = reply.me ?: meta.me
-            val refused = reply.results.filter { it.status == "gone" || it.status == "rejected" }.map { it.id }.toSet()
+            val refused = reply.results.filter { it.status == "gone" || it.status == "rejected" }.associate { it.id to it.status }
             val fits = copy.withLock {
                 // The phone's copy was read afresh meanwhile (it had been damaged): this reply does not fit it. Ask again.
                 if (saved.meta != meta) return@withLock false
+                // Lists no longer shared with this person leave the phone, items and all. Waiting edits to them stay, to be answered `gone`.
+                val had = saved.items.associateBy { it.id }; val hadLists = saved.lists.associateBy { it.id }
+                val dropped = reply.listIds?.toSet()?.let { mine -> saved.lists.filter { it.id !in mine } } ?: emptyList()
+                val gone = dropped.map { it.id }.toSet()
+                // Sharing a list sends all its items again: only what looks different is new. Nor is a whole list that has just come.
+                if (!reply.reset) for (i in reply.items) had[i.id].let { was ->
+                    val same = was != null && was.text == i.text && was.done == i.done && was.deleted == i.deleted
+                    if (i.changedBy != me?.id && !same && i.list in hadLists) seen += i.id
+                }
                 storage.commit(reply.reset, reply.lists, reply.items, batch.map { it.key },
-                    meta.copy(epoch = reply.epoch, cursor = reply.cursor, me = me), forgetBases = reply.epoch != meta.epoch, refused = batch.map { it.kept }.filter { it.op.id in refused })
+                    meta.copy(epoch = reply.epoch, cursor = reply.cursor, me = me), forgetBases = reply.epoch != meta.epoch, refused = batch.map { it.kept }.filter { it.op.id in refused }.map { it.copy(status = refused[it.op.id]) }, dropLists = gone.toList(), dropItems = saved.items.filter { it.list in gone }.map { it.id })
+                heard.unshared += dropped
                 reload()
                 if (undo != null) {
                     checked = undo.key
@@ -228,7 +238,6 @@ class Store(
                 true
             }
             if (!fits) continue
-            if (!reply.reset) reply.items.filter { it.changedBy != me?.id }.mapTo(seen) { it.id }
             if (undo == null && batch.size < MAX_OPS) return@withLock seen
         }
         @Suppress("UNREACHABLE_CODE") seen
@@ -281,8 +290,9 @@ class MemoryStorage : Storage {
     private var key = 0L
     override suspend fun read() = Saved(meta, lists.values.toList(), items.values.toList(), waiting, refused)
     override suspend fun add(edits: List<Kept>) = edits.map { Waiting(++key, it) }.also { waiting = waiting + it }
-    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept>) {
+    override suspend fun commit(reset: Boolean, lists: List<ListRow>, items: List<ItemRow>, sent: List<Long>, meta: Meta, forgetBases: Boolean, refused: List<Kept>, dropLists: List<String>, dropItems: List<String>) {
         if (reset) { this.lists.clear(); this.items.clear() }
+        this.lists -= dropLists.toSet(); this.items -= dropItems.toSet()
         lists.forEach { this.lists[it.id] = it }
         items.forEach { this.items[it.id] = it }
         waiting = waiting.filter { it.key !in sent }

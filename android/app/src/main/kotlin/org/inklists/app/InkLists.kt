@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
 import org.inklists.core.*
 
 private const val RETRY_MS = 30_000L
@@ -55,6 +56,9 @@ class InkLists : Application() {
 
     /** What pages are waiting to have saved, by visit. Kept here because Android may start the screen again meanwhile. */
     val saves = mutableStateMapOf<String, Saving>()
+
+    /** Lists just taken off this phone because they are no longer shared with this person, until their pages are closed. */
+    var unshared by mutableStateOf<List<ListRow>>(emptyList())
 
     private val wanted = Channel<Unit>(Channel.CONFLATED)
     private val editing = Mutex()
@@ -109,7 +113,7 @@ class InkLists : Application() {
             problem = ""
             mended()
         } catch (e: Refused) {
-            if (e.signedOut) forgetSession("You were signed out of InkLists.") else problem = if (e.status == 0) "Offline" else "InkLists is not answering"
+            if (e.signedOut) forgetSession("You were signed out of InkLists.") else problem = if (e.status == 0) OFFLINE else "InkLists is not answering"
         } catch (_: KeyLost) {
             forgetSession("This phone can no longer open its sign-in. Please sign in again.")
             try { store.forgetToken() } catch (e: Exception) { if (e is CancellationException) throw e; problem = FULL }
@@ -118,13 +122,14 @@ class InkLists : Application() {
             if (!mended()) problem = FULL
         } finally { refreshing = false }
         if (heard.undoLeftOut) notice = LEFT_ALONE
+        if (heard.unshared.isNotEmpty()) { unshared += heard.unshared; if (heard.unshared.any { it.id == undo?.first }) undo = null }
         if (store.view.value.meta.signedIn) for (id in seen) news[id] = Unit
         if (problem.isEmpty() || !visible) return
         if (signal) sync() // this try was on the old network
         else if (store.view.value.waiting > 0) retry = scope.launch { delay(RETRY_MS); sync() }
     }
 
-    private fun forgetSession(why: String) { undo = null; news.clear(); problem = ""; notice = why }
+    private fun forgetSession(why: String) { undo = null; news.clear(); unshared = emptyList(); problem = ""; notice = why }
 
     // ---- Edits and Undo ----
     /** Save edits, then send them. Undo offers to take back the last ones in [list]; changes that cannot be undone end it. */
@@ -155,6 +160,22 @@ class InkLists : Application() {
         }
     }
 
+    // ---- Who sees a list. The server decides, so these need a signal. Both throw Refused, with words to show. ----
+    suspend fun sharing(list: String): Sharing {
+        syncNow() // the server has to know a list that was just made here
+        if (problem.isNotEmpty()) throw Refused(0, "no_answer", if (problem == OFFLINE) NO_SIGNAL else "$problem. Try again later.")
+        return asking { server, token -> api.sharing(server, token, list) }
+    }
+    suspend fun share(list: String, with: JsonElement) { asking { server, token -> api.share(server, token, list, with) }; syncNow() }
+    private suspend fun <T> asking(call: suspend (String, String) -> T): T {
+        val meta = store.view.value.meta
+        if (!meta.signedIn) throw Refused(401, "signed_out", "You were signed out of InkLists.")
+        try { return call(meta.server, token(meta)) } catch (e: Refused) {
+            if (e.signedOut) sync() // which hears the same if it is still so, and takes care of it
+            throw if (e.status == 0) Refused(0, e.error, NO_SIGNAL) else e
+        } catch (_: KeyLost) { sync(); throw Refused(0, "key_lost", "This phone can no longer open its sign-in.") }
+    }
+
     /** The person has seen this list: its New labels are done. */
     fun looked(list: String) { for ((id, i) in store.view.value.items) if (i.list == list) news.remove(id) }
 
@@ -163,12 +184,8 @@ class InkLists : Application() {
         val server = serverAddress(address, BuildConfig.DEBUG)
         server to api.login(server, name.trim(), password)
     }
-    suspend fun checkInvite(link: String): Pair<Invite, String> { val i = inviteLink(link, BuildConfig.DEBUG); return i to invited { api.checkInvite(i) } }
-    suspend fun acceptInvite(invite: Invite, password: String): String? = entering { invite.server to invited { api.acceptInvite(invite, password) } }
-    /** The reply to choosing a password can be lost; then the invite is used up, and the password works. */
-    private suspend fun <T> invited(call: suspend () -> T): T = try { call() } catch (e: Refused) {
-        throw if (e.error == "invite_expired") Refused(e.status, e.error, "${e.message} If you have just chosen a password, sign in with it.") else e
-    }
+    suspend fun checkInvite(link: String): Pair<Invite, String> { val i = inviteLink(link, BuildConfig.DEBUG); return i to api.checkInvite(i) }
+    suspend fun acceptInvite(invite: Invite, password: String): String? = entering { invite.server to api.acceptInvite(invite, password) }
     private suspend fun entering(call: suspend () -> Pair<String, SignedIn>): String? = trying {
         // Tried before an invite is used up for nothing. A damaged key would block signing in for good, so make a new one.
         try { safe.open(safe.lock("test")) } catch (_: Exception) { safe.forget(); safe.open(safe.lock("test")) }
@@ -198,6 +215,8 @@ class InkLists : Application() {
         catch (e: Exception) { if (e is CancellationException) throw e; NOT_SAVED }
 
     private companion object {
+        const val OFFLINE = "Offline"
+        const val NO_SIGNAL = "There is no connection. Try again when you have a signal."
         const val LEFT_ALONE = "Someone else has changed that since, so it was left alone."
         const val AGAIN = "That was not saved. Please try again."
         const val UNSAFE = "This phone's secure storage is not working. Restart the phone and try again."

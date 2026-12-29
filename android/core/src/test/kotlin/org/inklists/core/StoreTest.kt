@@ -17,7 +17,7 @@ class StoreTest {
     private var answer: suspend (SyncRequest) -> SyncReply = { reply() }
     private val store = Store(MemoryStorage(), { now }) { _, r -> requests += r; answer(r) }
     private fun reply(epoch: String = "e1", cursor: Long = 10, reset: Boolean = false, items: List<ItemRow> = emptyList()) =
-        SyncReply(true, epoch, cursor, reset, emptyList(), items, ann)
+        SyncReply(true, epoch, cursor, reset, listOf(ListRow("list-0001", "Groceries")), items, ann)
     private fun add(text: String) = Change("item", newId(), mapOf("text" to JsonPrimitive(text)), create = true, list = "list-0001")
     private fun go(work: suspend () -> Unit) = runBlocking { store.enter("https://x.example", "t", ann); work() }
 
@@ -85,9 +85,10 @@ class StoreTest {
     }
 
     @Test fun `new labels survive a failure half way`() = go {
+        store.sync()
         store.edit(List(250) { add("n$it") })
         var n = 0
-        answer = { if (n++ == 0) reply(items = listOf(ItemRow("x", "l", "Eggs", changedBy = "p_bob"))) else throw Refused(0, "no_answer", "") }
+        answer = { if (n++ == 0) reply(items = listOf(ItemRow("x", "list-0001", "Eggs", changedBy = "p_bob"))) else throw Refused(0, "no_answer", "") }
         val seen = mutableSetOf<String>()
         runCatching { store.sync(seen) }
         assertEquals(setOf("x"), seen); assertEquals(50, store.view.value.waiting)
@@ -128,10 +129,21 @@ class StoreTest {
         assertEquals(want, s.view.value.lost); assertEquals(0, s.view.value.waiting); assertEquals(3, s.view.value.unsaved)
         val again = open(); again.load(); assertEquals(want, again.view.value.lost)
         val read = again.view.value.refused; status = "rejected"; again.edit(listOf(add("Later"))); again.sync() // refused after the person pressed OK
-        again.forget(read); assertEquals(listOf("Later"), again.view.value.lost)
-        again.leave(0); assertEquals("not agreed to", listOf("Later"), again.view.value.lost)
+        again.forget(read); assertEquals(listOf("Later (Groceries)"), again.view.value.lost)
+        again.leave(0); assertEquals("not agreed to", listOf("Later (Groceries)"), again.view.value.lost)
         assertEquals(0, again.enter("https://x.example", "t", ann)); assertEquals(1, again.view.value.lost.size)
         assertEquals(1, again.enter("https://x.example", "t", bob)); assertEquals(emptyList<String>(), again.view.value.lost)
+    }
+
+    @Test fun `a removal the server rejects is told, one of something gone is not`() = go {
+        val milk = add("Milk"); val eggs = add("Eggs"); store.edit(listOf(milk, eggs)); store.sync()
+        store.edit(listOf(milk, eggs).map { Change("item", it.target, mapOf("deleted" to JsonPrimitive(true))) })
+        answer = { r -> reply().copy(results = r.ops.zip(listOf("gone", "rejected")) { o, s -> Result(o.id, s) }) }; store.sync()
+        assertEquals(listOf("An item, removed"), store.view.value.lost.map { it.replace("Eggs (Groceries)", "An item") })
+    }
+
+    @Test fun `a server that does not know private lists takes none away`() = go {
+        store.sync(); store.sync(); assertEquals(setOf("list-0001"), store.view.value.lists.keys)
     }
 
     @Test fun `the names kept with an edit are not sent`() = go {
