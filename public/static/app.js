@@ -556,11 +556,11 @@ async function sharingScreen(id) {
   const pick = (type, value, checked, ...words) => h('label', { class: 'pick' }, h('input', { type, name: type === 'radio' ? 'with' : 'person', value, checked }), h('span', {}, ...words));
   const others = now.people.filter(p => p.id !== store.meta.me.id);
   const names = h('div', { class: 'names', role: 'group', 'aria-label': 'People' }, others.map(p => pick('checkbox', p.id, now.shared === 'chosen' && p.sees, p.name)));
-  const nobody = others.length ? null : h('div', {}, h('p', {}, 'Nobody else has been invited yet.'), store.meta.me.is_admin
-    ? h('button', { class: 'main', onclick: () => open(`#/settings/${id}`) }, 'Invite someone') : h('p', { class: 'soft' }, 'Ask the person who runs your family’s InkLists to invite them.'));
+  const invite = store.meta.me.is_admin ? h('button', { class: others.length ? 'link' : 'main', onclick: () => open(`#/settings/${id}`) }, 'Invite someone')
+    : h('p', { class: 'soft' }, 'Someone missing? Ask the person who runs your family’s InkLists to invite them.');
   const f = form(async () => {
     const data = new FormData(f), choice = data.get('with');
-    if (choice === 'chosen' && !data.getAll('person').length) throw new Error('Tick at least one person, or choose Just me.');
+    if (choice === 'chosen' && !data.getAll('person').length) throw new Error('Choose at least one person, or Just me.');
     try {
       unsavedChoice = 'sent'; addStep();
       await api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }); await sync();
@@ -577,7 +577,7 @@ async function sharingScreen(id) {
   const flip = () => { names.hidden = new FormData(f).get('with') !== 'chosen'; };
   const chosen = () => { const d = new FormData(f), w = d.get('with'); return [w, ...(w === 'chosen' ? d.getAll('person') : [])].join(); }, first = chosen();
   f.addEventListener('change', () => { flip(); if (unsavedChoice !== 'sent') unsavedChoice = chosen() !== first; if (unsavedChoice) addStep(); });
-  rest.replaceChildren(...[nobody, f].filter(Boolean));
+  rest.replaceChildren(...(others.length ? [f, invite] : [h('p', {}, 'Nobody else has been invited yet.'), invite, f]));
   flip();
 }
 function removedScreen(id) {

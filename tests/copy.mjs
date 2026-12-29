@@ -11,6 +11,9 @@ writeFileSync(`${drive}/family photo.jpg`, 'not ours');
 const [code, said] = run(good, drive); check('a good copy is saved', code === 0, said);
 const kept = readdirSync(drive); check('30 are kept, and other files are left alone', kept.filter(f => f.endsWith('.sqlite')).length === 30 && kept.includes('family photo.jpg'), kept.length);
 check('running twice is fine', run(good, drive)[0] === 0);
+const windowless = `import sys, runpy; sys.stdout = None; sys.argv[0] = 'collect_copy.py'; runpy.run_path(r'${root}/tools/collect_copy.py', run_name='__main__')`;
+let silent = 0; try { execFileSync('python', ['-c', windowless, 'nobody@localhost', drive, '--quiet', '--from-folder', good], { stdio: 'pipe' }); } catch (e) { silent = String(e.stderr); }
+check('so is running it without a window, as pythonw does', silent === 0, silent);
 const bad = (name, want, change) => {
   const d = `${s.dir}/${name}`; mkdirSync(d); for (const f of readdirSync(good)) copyFileSync(`${good}/${f}`, `${d}/${f}`);
   change(d); const out = `${s.dir}/out-${name}`; mkdirSync(out); const [c, m] = run(d, out);

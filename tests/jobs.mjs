@@ -39,11 +39,12 @@ try {
     await says(ann, 'Sam will see lists shared with everyone. To share others, open a list and tap the line under its name.');
     const link = await ann.locator('code').innerText(); await press(ann, 'Close');
     await ann.getByRole('heading', { name: 'Settings' }).waitFor(); await says(ann, 'Sam (invited)'); await press(ann, 'Back to Shared with'); await says(ann, 'Chosen people');
+    must(await ann.getByRole('button', { name: 'Invite someone' }).isVisible(), 'no way to invite the next person from here');
     sam = await open(edge, link, { viewport: { width: 1280, height: 800 }, colorScheme: 'light' }); await join(sam, 'Sam');
     await says(sam, 'No lists yet.');
   });
   await job('share it', async () => {
-    await ann.getByText('Chosen people').click(); await press(ann, 'Save'); await says(ann, 'Tick at least one person, or choose Just me.'); await ann.getByText('Sam', { exact: true }).click(); await press(ann, 'Save');
+    await ann.getByText('Chosen people').click(); await press(ann, 'Save'); await says(ann, 'Choose at least one person, or Just me.'); await ann.getByText('Sam', { exact: true }).click(); await press(ann, 'Save');
     await says(ann, 'Saved. Shared with: Chosen people'); await says(ann, 'Shared with chosen people');
     await press(sam, /^Groceries/); await sam.getByRole('heading', { name: 'Groceries' }).waitFor();
   });

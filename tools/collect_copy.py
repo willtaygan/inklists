@@ -73,8 +73,9 @@ def main() -> int:
         except Exception as e:  # whatever went wrong, someone has to hear about it
             reason = (getattr(e, 'stderr', None) or str(e)).strip()
         else:
-            sys.stdout.reconfigure(errors='replace')  # a folder's name may have letters this window cannot show
-            print(f'Saved {target}')
+            if sys.stdout:  # pythonw has no window to print in
+                sys.stdout.reconfigure(errors='replace')  # a folder's name may have letters this window cannot show
+                print(f'Saved {target}')
             return 0
         if left:
             time.sleep(60)
