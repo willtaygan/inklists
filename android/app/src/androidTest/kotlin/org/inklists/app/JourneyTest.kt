@@ -56,6 +56,7 @@ class JourneyTest {
         see("Server address"); shot("01-sign-in")
         phone.onNodeWithText("New here", substring = true).assertIsDisplayed(); phone.onNodeWithContentDescription("Scroll down").assertDoesNotExist() // it all fits
         type("Server address", "http://lists.example.com"); type("Your name", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
+        type("Password", ""); press("Sign in"); see("Type your name"); press("Sign in"); phone.onNodeWithText("Type your name", substring = true).assertIsDisplayed()
         signIn("wrong"); see("do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
         signIn("A-password"); see("No lists yet")
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
@@ -99,7 +100,8 @@ class JourneyTest {
     @Test fun step6_offlineOnceMore() { see("Offline"); press("Groceries"); addItems("Candles"); see("1 change will be sent later") }
     @Test fun step7_signedOutByTheServer() {
         see("You were signed out"); see("1 change by A not sent yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")
-        signIn("A-password"); press("Groceries"); see("Candles"); sent()
+        type("Server address", server); type("Your name", " a "); type("Password", "A-password"); press("Sign in") // capitals and spaces do not matter
+        press("Groceries"); see("Candles"); sent()
     }
     @Test fun step8_longListAndSettings() {
         press("Camping"); see("Item 1"); shot("10-long-list"); sameHeights()
@@ -130,13 +132,19 @@ class JourneyTest {
         assertTrue(rows.size >= 4); assertEquals(1, rows.toSet().size)
     }
 
+    private fun eye(does: String) { settle(); phone.onNodeWithContentDescription("$does password").performClick() }
+
     @Test fun step9_invite() {
         press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee"); see("New password for 10.0.2.2")
-        val box = "New password for ${server.substringAfter("://")}"; type(box, "short"); press("Save"); see("at least 8 characters."); type(box, "Dee-password"); shot("14-invite"); press("Save"); see("Groceries")
+        val box = "New password for ${server.substringAfter("://")}"; type(box, "short"); press("Next"); see("at least 8 characters."); type(box, "Dee-password")
+        phone.onNode(hasText("Dee-password")).assertDoesNotExist(); eye("Show"); see("Dee-password"); shot("14-invite"); eye("Hide"); gone("Dee-password"); press("Next")
+        type("The same password again", "Dee-passwort"); press("Save"); see("The two passwords are not the same"); phone.onNodeWithText("The two passwords", substring = true).assertIsDisplayed(); shot("18-not-the-same")
+        press("Back"); see("New password for"); press("Next"); type("The same password again", "Dee-password"); eye("Show"); shot("19-again"); press("Save"); see("Groceries") // the invite was not used up
     }
     @Test fun step10_signOutWithoutTheServer() {
         see("Offline"); press("Groceries"); addItems("Never sent"); back(); press("Settings"); press("Sign out of this phone"); press("Sign out")
-        see("1 change made on this phone could not be sent"); see("still counts this phone as signed in"); shot("17-sign-out-offline"); press("Sign out now"); see("Server address")
+        see("1 change made on this phone could not be sent"); see("still counts this phone as signed in")
+        phone.onNodeWithText("Sign out now").performClick(); Thread.sleep(500); see("Sign out now"); assertEquals("a double tap agrees to nothing", 1, waiting()); shot("17-sign-out-offline"); press("Sign out now"); see("Server address")
         phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting()); assertNull((phone.activity.application as InkLists).store.view.value.meta.token)
     }
 }

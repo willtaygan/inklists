@@ -115,10 +115,10 @@ class StoreTest {
         store.sync(); assertEquals(listOf(1, 1), requests.map { it.ops.size }); assertEquals(undo.single().undoes, requests[1].ops.single().undoes)
     }
 
-    @Test fun `edits the server could not keep are counted`() = go {
+    @Test fun `edits the server could not keep are reported`() = go {
         store.edit(listOf(add("one"), add("two"), add("three")))
         answer = { r -> reply().copy(results = r.ops.zip(listOf("applied", "gone", "rejected")) { o, s -> Result(o.id, s) }) }
-        val heard = Heard(); store.sync(heard = heard); assertEquals(2, heard.refused)
+        val heard = Heard(); store.sync(heard = heard); assertEquals(listOf("two", "three"), heard.refused.map { (it.set.getValue("text") as JsonPrimitive).content })
     }
 
     @Test fun `a person removed and added again keeps their unsent edits, and others are told what went`() = go {

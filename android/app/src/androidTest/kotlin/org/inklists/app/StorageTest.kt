@@ -68,7 +68,11 @@ class StorageTest {
         damage(from = 15 * 4096L)
         assertThrows(android.database.sqlite.SQLiteDatabaseCorruptException::class.java) { runBlocking { s.commit(true, emptyList(), emptyList(), emptyList(), meta.copy(cursor = 10), false) } }
         assertTrue(s.damaged); assertThrows(android.database.sqlite.SQLiteDatabaseCorruptException::class.java) { runBlocking { s.add(listOf(edit(1))) } }
-        assertEquals(0L, s.read().meta.cursor); assertFalse(s.damaged); s.close()
+        // Mending cannot finish (nowhere to put the damaged file): still nothing is written, and it can be tried again.
+        val inTheWay = java.io.File("${context.getDatabasePath(name)}-damaged").apply { mkdir(); java.io.File(this, "x").writeText("x") }
+        assertThrows(Exception::class.java) { runBlocking { s.read() } }; assertThrows(android.database.sqlite.SQLiteDatabaseCorruptException::class.java) { runBlocking { s.add(listOf(edit(1))) } }
+        inTheWay.deleteRecursively()
+        assertEquals(0L, s.read().meta.cursor); assertFalse(s.damaged); assertTrue(s.mended); assertEquals(1, s.add(listOf(edit(1))).size); s.close()
     }
 
     @Test fun locksTheToken() {

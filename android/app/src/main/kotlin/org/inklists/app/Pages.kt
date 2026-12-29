@@ -66,18 +66,18 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
     var address by rememberSaveable { mutableStateOf(view.meta.server.removePrefix("https://")) }
     var name by rememberSaveable { mutableStateOf(view.meta.me?.name ?: "") }
     var password by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
     fun go() {
         if (busy) return
-        if (name.isBlank() || password.isEmpty()) { error = "Type your name and password."; return }
-        busy = true; error = ""; app.notice = ""
-        scope.launch { error = app.signIn(address, name, password) ?: ""; busy = false }
+        if (name.isBlank() || password.isEmpty()) { error = Say("Type your name and password."); return }
+        busy = true; error = Say(); app.notice = ""
+        scope.launch { error = Say(app.signIn(address, name, password) ?: ""); busy = false }
     }
     Page("Sign in", error = error, buttons = { OtherButton("Use invite") { if (!busy) onInvite() }; MainButton(if (busy) "Signing in…" else "Sign in", ::go) }) {
         Notice(app.notice); Unsent(view)
         Box("Server address", address, { address = it }, type = KeyboardType.Uri)
-        Box("Your name", name, { name = it }, capitals = KeyboardCapitalization.Words)
+        Box("Your name", name, { name = it }, correct = false, capitals = KeyboardCapitalization.Words)
         Box("Password", password, { password = it }, secret = true, onDone = ::go)
         Words("New here, or forgot your password? Ask for an invite link.", small = true)
     }
@@ -88,31 +88,37 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var link by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf<String?>(null) } // null until the first one is typed: two boxes do not fit above the keyboard
     var found by remember { mutableStateOf<Pair<Invite, String>?>(null) }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
-    BackHandler { if (!busy) { if (found != null) found = null else onBack() } }
+    fun back() { if (!busy) { error = Say(); if (again != null) again = null else if (found != null) { found = null; password = "" } else onBack() } }
+    BackHandler { back() }
     fun go() {
         if (busy) return
         val invite = found?.first
-        if (invite != null && lengthOf(password) < 8) { error = "Use a password of at least 8 characters."; return }
-        busy = true; error = ""
+        if (invite != null && lengthOf(password) < 8) { error = Say("Use a password of at least 8 characters."); return }
+        if (invite != null && again == null) { error = Say(); again = ""; return }
+        if (invite != null && again != password) { error = Say("The two passwords are not the same. Go back to look at the first one."); return }
+        busy = true; error = Say()
         scope.launch {
-            if (invite != null) error = app.acceptInvite(invite, password) ?: ""
-            else try { found = app.checkInvite(link) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "That did not work." }
+            if (invite != null) error = Say(app.acceptInvite(invite, password) ?: "")
+            else try { found = app.checkInvite(link) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = Say(e.message ?: "That did not work.") }
             busy = false
         }
     }
     val f = found
-    Page(if (f == null) "Use an invite" else "Hello, ${f.second}", error = error, buttons = { OtherButton("Back") { if (!busy) { if (f != null) found = null else onBack() } }; MainButton(if (busy) "One moment…" else if (f == null) "Next" else "Save", ::go) }) {
+    Page(if (f == null) "Use an invite" else "Hello, ${f.second}", error = error, changes = listOf(f == null, again == null), buttons = { OtherButton("Back", ::back); MainButton(if (busy) "One moment…" else if (again == null) "Next" else "Save", ::go) }) {
         Unsent(view)
         if (f == null) {
             Box("Invite link", link, { link = it }, focus = true, type = KeyboardType.Uri, onDone = ::go)
             Words("Copy the whole link you were sent, then hold a finger in the box and choose Paste.")
-        } else {
+        } else if (again == null) {
             // Whose server gets it: an invite link can come from anyone.
             Box("New password for ${f.first.server.substringAfter("://")}", password, { password = it }, focus = true, secret = true, onDone = ::go)
             Words("At least 8 characters. You will use it with your name to sign in. Your other devices will be signed out.")
+        } else key("again") {
+            Box("The same password again", again ?: "", { again = it }, focus = true, secret = true, onDone = ::go)
         }
     }
 }
@@ -148,12 +154,12 @@ fun RenamePage(app: InkLists, view: View, nav: Nav, id: String) = TypePage(app, 
 private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, before: String, max: Int, button: String, other: Pair<String, () -> Unit>? = null, save: (String, () -> Unit) -> Unit) {
     val start = rememberSaveable { before } // someone else may rename it while this page is open: Save without typing must not undo that
     var text by rememberSaveable { mutableStateOf(before) }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(Say()) }
     var saving by remember { mutableStateOf(false) }
     fun go() {
         val t = tidy(text)
-        error = wrong(text, max) ?: ""
-        if (saving || error.isNotEmpty()) return
+        error = Say(wrong(text, max) ?: "")
+        if (saving || error.text.isNotEmpty()) return
         if (t.isEmpty() || t == start) return nav.back()
         saving = true // so pressing twice makes one list
         save(t) { saving = false }
@@ -176,7 +182,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
     }) {
         if (list.archived) Notice("This list is archived.")
         if (open.isEmpty() && ticked.isEmpty()) Words("Nothing on this list yet.")
-        Rows((open + ticked).map { it.id to it.done }) {
+        Rows(listOf((open + ticked).map { it.id to it.done }, list.archived, app.problem.isEmpty(), app.notice)) {
             // No keys: with them, ticking the top row would scroll the list down after it.
             items(open) { ItemLine(app, nav, it) }
             if (ticked.isNotEmpty()) item {
@@ -209,12 +215,12 @@ private fun ItemLine(app: InkLists, nav: Nav, i: ItemRow) = Row(Modifier.fillMax
 fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
     var text by rememberSaveable { mutableStateOf("") }
     var added by rememberSaveable { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(Say()) }
     var saving by remember { mutableStateOf(false) }
     fun add(leave: Boolean) {
         val t = tidy(text)
-        error = wrong(text, MAX_ITEM) ?: ""
-        if (saving || error.isNotEmpty()) return
+        error = Say(wrong(text, MAX_ITEM) ?: "")
+        if (saving || error.text.isNotEmpty()) return
         if (t.isEmpty()) { if (leave) nav.back(); return }
         val typed = text
         saving = true
@@ -289,23 +295,25 @@ private fun HorizontalLine() = Spacer(Modifier.fillMaxWidth().height(4.dp).lineB
 fun SignOutPage(app: InkLists, view: View, nav: Nav) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(Say()) }
     var losing by remember { mutableIntStateOf(0) }
     var asked by remember { mutableStateOf(false) }
     BackHandler(busy) {}
     fun go() {
         if (busy) return
-        busy = true; error = ""
+        busy = true; error = Say(); app.notice = ""
         scope.launch {
             val unsent = app.sendBeforeLeaving()
-            if (unsent <= losing) error = app.signOut(unsent, anyway = asked) ?: ""
-            if (unsent > losing || error.isNotEmpty()) asked = true
+            val told = app.notice.isNotEmpty() // sending brought bad news: let them read it first
+            if (unsent <= losing && !told) error = Say(app.signOut(unsent, anyway = asked) ?: "")
+            if (unsent > losing || told || error.text.isNotEmpty()) asked = true
             losing = unsent
             busy = false
         }
     }
     val n = losing
-    Page("Sign out", onBack = { if (!busy) nav.back() }, error = error, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (asked) "Sign out now" else "Sign out", ::go) }) {
+    Page("Sign out", onBack = { if (!busy) nav.back() }, error = error, changes = asked to losing, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (asked) "Sign out now" else "Sign out", ::go) }) {
+        Notice(app.notice)
         Words("The lists are taken off this phone. They stay on the server and on everyone's other devices.")
         if (asked && n > 0) Words("${changes(n)} made on this phone could not be sent. Signing out now loses ${if (n == 1) "it" else "them"}.", bold = true)
         if (asked) Words("If InkLists cannot be reached, it still counts this phone as signed in. Sign it out later in the web app.", bold = true)

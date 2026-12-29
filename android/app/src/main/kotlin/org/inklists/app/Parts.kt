@@ -72,7 +72,10 @@ val SIDE = 16.dp
 fun rowHeight(): Dp = with(LocalDensity.current) { maxOf(56.dp, (ROW_LINE_HEIGHT * 2).toDp() + 12.dp) }
 val ROW_LINE_HEIGHT = 22.sp
 
-/** Title on top, main buttons at the bottom under the thumb (and above the keyboard), the rest between two thick lines. */
+/** What to tell the person. Each is new, so the same words twice are shown twice. */
+class Say(val text: String = "")
+
+/** [changes]: what the page asks now, if that can change under a finger. Title on top, main buttons at the bottom under the thumb (and above the keyboard), the rest between two thick lines. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Page(
@@ -80,10 +83,11 @@ fun Page(
     onBack: (() -> Unit)? = null,
     action: Pair<String, () -> Unit>? = null,
     scroll: Boolean = true,
-    error: String = "",
+    error: Say = Say(),
+    changes: Any = Unit,
     buttons: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().ignoreStrayTaps(Unit)) {
+) = Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().ignoreStrayTaps(changes)) {
     TopAppBarMMD(
         title = { TextMMD(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -112,13 +116,13 @@ private val LocalRoom = compositionLocalOf { Dp.Infinity }
  * the kit's lists alone and need more height than is left above a keyboard, so here the bar gives way and the arrows stay.
  */
 @Composable
-private fun Scrolling(modifier: Modifier, error: String, content: @Composable ColumnScope.() -> Unit) = Row(modifier) {
+private fun Scrolling(modifier: Modifier, error: Say, content: @Composable ColumnScope.() -> Unit) = Row(modifier) {
     val state = rememberScrollState()
-    LaunchedEffect(error) { if (error.isNotEmpty()) state.scrollTo(0) } // it is at the top, and the person may be further down
+    LaunchedEffect(error) { if (error.text.isNotEmpty()) state.scrollTo(0) } // it is at the top, and the person may be further down
     val scope = rememberCoroutineScope()
     var height by remember { mutableIntStateOf(0) }
     Column(Modifier.weight(1f).fillMaxHeight().onSizeChanged { height = it.height }.verticalScroll(state, flingBehavior = NoGliding)) {
-        Notice(error)
+        Notice(error.text)
         CompositionLocalProvider(LocalRoom provides if (height == 0) Dp.Infinity else with(LocalDensity.current) { height.toDp() }) { content() }
     }
     if (state.maxValue in 1 until Int.MAX_VALUE) Column(Modifier.width(44.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -228,19 +232,25 @@ fun NewLabel() = TextMMD("New", Modifier.border(LINE, Color.Black, RoundedCorner
 /** A labelled box to type in. With [focus] the keyboard opens at once, with the cursor after what is there; there is little room then, so without [showLabel] the page title says what it is for. */
 @Composable
 fun Box(
-    label: String, value: String, onChange: (String) -> Unit, focus: Boolean = false, showLabel: Boolean = true, secret: Boolean = false, singleLine: Boolean = true,
+    label: String, value: String, onChange: (String) -> Unit, focus: Boolean = false, showLabel: Boolean = true, secret: Boolean = false, correct: Boolean = true, singleLine: Boolean = true,
     capitals: KeyboardCapitalization = KeyboardCapitalization.None, type: KeyboardType = KeyboardType.Text, onDone: (() -> Unit)? = null,
 ) {
     val asks = remember { FocusRequester() }
+    var seen by remember { mutableStateOf(false) } // a secret one starts hidden, every time
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
     if (!showLabel) Spacer(Modifier.height(4.dp)) else TextMMD(label, Modifier.padding(start = SIDE, end = SIDE, top = 8.dp, bottom = 2.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold)
     TextFieldMMD(field, { val typed = it.text != field.text; field = it; if (typed) onChange(it.text) },
         Modifier.fillMaxWidth().padding(horizontal = SIDE).heightIn(max = maxOf(LocalRoom.current - 8.dp, 56.dp)).border(LINE, Color.Black, RoundedCornerShape(8.dp)).focusRequester(asks).semantics { contentDescription = label },
         colors = TextFieldDefaultsMMD.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+        trailingIcon = if (!secret) null else ({
+            Box(Modifier.size(48.dp).clickable(role = Role.Button) { seen = !seen }.semantics { contentDescription = if (seen) "Hide password" else "Show password" }, Alignment.Center) {
+                Icon(painterResource(if (seen) org.inklists.app.R.drawable.eye_crossed else org.inklists.app.R.drawable.eye), null, Modifier.size(26.dp))
+            }
+        }),
         singleLine = singleLine, maxLines = if (singleLine) 1 else 6,
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(capitals, if (secret || type == KeyboardType.Uri) false else null, if (secret) KeyboardType.Password else type, if (onDone != null) ImeAction.Done else ImeAction.Next),
+        visualTransformation = if (secret && !seen) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(capitals, if (secret || !correct || type == KeyboardType.Uri) false else null, if (secret) KeyboardType.Password else type, if (onDone != null) ImeAction.Done else ImeAction.Next),
         keyboardActions = if (onDone != null) KeyboardActions(onDone = { onDone() }) else KeyboardActions.Default)
     if (focus) LaunchedEffect(Unit) { asks.requestFocus() }
 }

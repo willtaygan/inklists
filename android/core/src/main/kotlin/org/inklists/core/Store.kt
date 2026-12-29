@@ -52,8 +52,8 @@ class Edited(val ops: List<Op>, val undo: List<Change>)
 /** What to show: the server's rows with this phone's waiting edits on top. */
 class View(val meta: Meta, val lists: Map<String, ListRow>, val items: Map<String, ItemRow>, val waiting: Int)
 
-/** What a sync has to tell the person: how many edits the server could not keep, and whether an undo was left out. */
-class Heard { var refused = 0; var undoLeftOut = false }
+/** What a sync has to tell the person: the edits the server could not keep, and whether an undo was left out. */
+class Heard { val refused = mutableListOf<Op>(); var undoLeftOut = false }
 
 fun Kept.noBase() = copy(op = op.copy(base = 0))
 
@@ -199,7 +199,8 @@ class Store(
                 true
             }
             if (!fits) continue
-            heard.refused += reply.results.count { it.status == "gone" || it.status == "rejected" }
+            val refused = reply.results.filter { it.status == "gone" || it.status == "rejected" }.map { it.id }
+            batch.mapNotNullTo(heard.refused) { w -> w.op.takeIf { it.id in refused } }
             if (!reply.reset) reply.items.filter { it.changedBy != me?.id }.mapTo(seen) { it.id }
             if (undo == null && batch.size < MAX_OPS) return@withLock seen
         }

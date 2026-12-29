@@ -20,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonPrimitive
 import org.inklists.core.*
 
 private const val RETRY_MS = 30_000L
@@ -68,10 +69,12 @@ class InkLists : Application() {
         }
     }
 
-    /** The phone's file was found damaged: start afresh from what could be saved of it. True if that was needed. */
+    /** The phone's file was found damaged: start afresh from what could be saved of it. True if that was needed, and worked. */
     private suspend fun mended(): Boolean {
-        if (!storage.damaged) return false
-        return try { store.load(); undo = null; tellLost(); sync(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
+        if (storage.damaged) try { store.load() } catch (e: Exception) { if (e is CancellationException) throw e; return false }
+        if (!storage.mended) return false
+        storage.mended = false; undo = null; tellLost(); sync()
+        return true
     }
     private fun tellLost() { if (storage.lost) { storage.lost = false; notice = "The lists saved on this phone were damaged. Changes it had not sent yet may be lost." } }
 
@@ -91,6 +94,7 @@ class InkLists : Application() {
         try {
             store.sync(seen, heard)
             problem = ""
+            mended()
         } catch (e: Refused) {
             if (e.signedOut) forgetSession("You were signed out of InkLists.") else problem = if (e.status == 0) "Offline" else "InkLists is not answering"
         } catch (_: KeyLost) {
@@ -100,8 +104,12 @@ class InkLists : Application() {
             if (e is CancellationException) throw e
             if (!mended()) problem = FULL
         } finally { refreshing = false }
-        if (heard.refused > 0) notice = if (heard.refused == 1) "1 change was not kept: what it changed is gone from InkLists." else "${heard.refused} changes were not kept: what they changed is gone from InkLists."
-        if (heard.undoLeftOut) notice = LEFT_ALONE
+        if (heard.refused.isNotEmpty()) {
+            val n = heard.refused.size
+            val words = heard.refused.mapNotNull { (it.set["text"] ?: it.set["name"]) as? JsonPrimitive }.joinToString("") { " “${it.content}”" }
+            notice = (if (n == 1) "1 change was not kept: what it changed is gone from InkLists." else "$n changes were not kept: what they changed is gone from InkLists.") + words
+        }
+        if (heard.undoLeftOut) notice = "$notice $LEFT_ALONE".trim()
         if (store.view.value.meta.signedIn) for (id in seen) news[id] = Unit
         if (problem.isNotEmpty() && visible && store.view.value.waiting > 0) retry = scope.launch { delay(RETRY_MS); sync() }
     }

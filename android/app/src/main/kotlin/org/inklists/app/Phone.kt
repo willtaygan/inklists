@@ -27,6 +27,8 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
     private val aside = File("$file-damaged")
     /** The file turned out to be damaged. Nothing more is written until [read] has mended it. */
     @Volatile var damaged = false; private set
+    /** It was mended. The app clears this once it has asked the server for the lists again. */
+    @Volatile var mended = false
     /** Mending could not save every unsent edit. The app clears this once it has told the person. */
     @Volatile var lost = false
 
@@ -44,8 +46,8 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
         override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = error("No newer version yet")
     }
 
-    internal suspend fun <T> tx(work: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
-        if (damaged) throw SQLiteDatabaseCorruptException("not mended yet")
+    internal suspend fun <T> tx(mending: Boolean = false, work: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
+        if (damaged && !mending) throw SQLiteDatabaseCorruptException("not mended yet")
         val db = helper.writableDatabase
         db.beginTransaction()
         try { db.work().also { db.setTransactionSuccessful() } } finally { db.endTransaction() }
@@ -68,14 +70,15 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
 
     /**
      * Start a new file with what can still be read of the sign-in and the unsent edits; the lists come back from the server.
-     * The damaged file goes last, so this can stop anywhere and be done again.
+     * The damaged file goes last, so this can stop anywhere and be done again;
+     * until it is done nothing else is written.
      */
     private suspend fun mend() {
         withContext(Dispatchers.IO) {
+            damaged = true
             helper.close()
-            if (damaged && !aside.exists()) { File("$file-journal").renameTo(File("$aside-journal")); check(file.renameTo(aside)) } else if (damaged) SQLiteDatabase.deleteDatabase(file)
+            if (!aside.exists()) { File("$file-journal").renameTo(File("$aside-journal")); check(file.renameTo(aside)) } else SQLiteDatabase.deleteDatabase(file)
         }
-        damaged = false
         var meta = Meta(); val edits = mutableListOf<Kept>(); var whole = false
         withContext(Dispatchers.IO) {
             try {
@@ -86,13 +89,14 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
                 }
             } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
         }
-        tx {
-            delete("waiting", null, null)
+        tx(mending = true) {
             for (e in edits) put("waiting", null, Kept.serializer(), e.noBase())
             meta(meta.copy(epoch = "", cursor = 0))
         }
         if (!whole) lost = true
-        withContext(Dispatchers.IO) { SQLiteDatabase.deleteDatabase(aside) }
+        withContext(Dispatchers.IO) { SQLiteDatabase.deleteDatabase(aside); check(!aside.exists()) }
+        mended = true
+        damaged = false
     }
 
     private suspend fun readAll() = tx {
