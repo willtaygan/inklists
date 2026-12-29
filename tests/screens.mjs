@@ -290,7 +290,8 @@ try {
   check('an app closed while asking and opened again does not go on as the first person', safe);
   await second.close();
   await kim.evaluate(() => { window.net = 'ok'; });
-  const enterAs = async who => { await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
+  // Faster than any person: a second tap on Sign in within half a second of the first would count as a double tap.
+  const enterAs = async who => { await kim.waitForTimeout(500); await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
   await enterAs('Kim'); await kim.getByRole('button', { name: /Camping/ }).click(); await item(kim, 'Tent').waitFor();
   await ok('they go as the person who made them', async () => { for (let i = 0; owner() !== '[{"name":"Kim"}]'; i++) if (i > 20) throw new Error(owner()); });
 
