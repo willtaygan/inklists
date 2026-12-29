@@ -90,7 +90,7 @@ try {
   // Keyboard, at laptop size.
   const laptop = await open(edge, 'Kim', { viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
   await laptop.goto(list); await row(laptop, 4).waitFor(); await add(laptop, 'Tea', 'Rice', 'Salt');
-  await item(laptop, 'Tea').focus(); await laptop.keyboard.press('Space'); await row(laptop, 5).waitFor();
+  await item(laptop, 'Tea').focus(); await laptop.keyboard.press('Space'); await wait(1000); // a person's speed
   const focused = () => laptop.evaluate(() => document.activeElement.getAttribute('aria-label') ?? document.activeElement.tagName);
   check('after Space the next item has the focus', await focused() === 'Rice', await focused());
   await laptop.keyboard.press('Space'); await row(laptop, 6).waitFor();

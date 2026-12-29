@@ -472,7 +472,7 @@ function listScreen(id) {
     h('button', { class: 'open goes settings', onclick: () => listMenu(id) }, 'List settings'));
 
   const make = i => {
-    const li = h('li', {}, h('button', { class: 'tick', role: 'checkbox', onclick: () => toggle(i.id) }, h('span')), h('button', { class: 'pencil', onclick: () => editItem(i.id) }, pencil()));
+    const li = h('li', {}, h('button', { class: 'tick', role: 'checkbox', onclick: e => toggle(i.id, e.detail) }, h('span')), h('button', { class: 'pencil', onclick: () => editItem(i.id) }, pencil()));
     li.addEventListener('animationend', () => li.classList.remove('news'));
     return li;
   };
@@ -485,13 +485,13 @@ function listScreen(id) {
     write(words, i.text);
     if (news.delete(i.id)) li.classList.add('news');
   };
-  function toggle(itemId) {
+  function toggle(itemId, tapped) {
     const i = store.view().items.get(itemId);
     if (!i) return;
     if (i.done) return edit([{ type: 'item', target: itemId, set: { done: false } }]);
     settling.add(itemId);
     clearTimeout(settle);
-    settle = setTimeout(() => { settling.clear(); refresh(); }, 2000); // longer than most people take to tap the next one
+    settle = setTimeout(() => { settling.clear(); refresh(); }, tapped ? 2000 : 700); // longer than most people take to tap the next one; from the keyboard, the next one gets the focus then
     return editWithUndo('Completed', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
   }
   /** Draw the items. If the one with the focus moves away, the next one gets it, so a keyboard can go on from there. */
