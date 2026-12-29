@@ -9,7 +9,7 @@ declare(strict_types=1);
  *   people                           list people
  *   nightly PRIVATE_DIR OFFSITE_DIR  make tonight's copies, then drop items removed over 30 days ago
  *   copy FILE                        one full copy, now
- *   restore COPY                     make a new database from a copy
+ *   restore COPY                     make a new database from a copy; everyone has to sign in again
  *   version                          prints "current" if this release can open the database as it is
  */
 namespace InkLists;

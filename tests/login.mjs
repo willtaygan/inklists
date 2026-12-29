@@ -1,7 +1,7 @@
 // Logins, invites, devices, the people page, and copies/restores.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { startServer, admin, call, check, finish, inviteOf, id } from './lib.mjs';
+import { startServer, admin, call, check, finish, inviteOf, id, runPhp } from './lib.mjs';
 
 const s = await startServer();
 try {
@@ -51,8 +51,20 @@ try {
   check('a new password signs out the old devices', (await call(s, 'sync', {}, R2)).status === 401);
   check('and the old password stops working', (await call(s, 'login', { name: 'Robin', password: 'robin-password', device: 'x' })).status === 401);
 
-  const guesses = await Promise.all(Array.from({ length: 14 }, () => call(s, 'login', { name: 'Robin', password: 'guess', device: 'x' })));
-  check('guessing is stopped after 10 tries', guesses.filter(g => g.status === 429).length >= 4 && (await call(s, 'login', { name: 'Robin', password: 'robin-new-pass', device: 'x' })).status === 429, guesses.map(g => g.status));
+  // Straight into the login code, to try other addresses. Prints how many tries were let through before 'too many'.
+  const tries = (name, addresses, password = 'guess') => JSON.parse(runPhp(`$a = new InkLists\\Auth(InkLists\\Db::open(getenv('INKLISTS_DB'))); $n = 0; $in = 0;
+    foreach (${addresses} as $ip) { try { $a->login('${name}', '${password}', 'app', 'x', $ip); $in++; } catch (InkLists\\HttpError $e) { if ($e->status === 429) break; } $n++; }
+    echo json_encode([$n, $in]);`, { INKLISTS_DB: s.db }));
+  check('one address gets 30 tries', tries('Robin', "array_fill(0, 40, '198.51.100.1')")[0] === 30);
+  check('and that does not lock Robin out elsewhere', tries('Robin', "['198.51.100.2']", 'robin-new-pass')[1] === 1);
+  check('one home connection counts as one address', tries('nobody', "array_map(fn($i) => sprintf('2001:db8:1:1::%x', $i), range(1, 40))")[0] === 30);
+  check('its neighbour is not counted', tries('nobody', "['2001:db8:1:2::1']")[0] === 1);
+  check('an address in an odd form is no crash', tries('nobody', "['', 'fe80::1%eth0']")[0] === 2);
+  check('a name gets 100 tries from everywhere together', tries('Robin', "array_map(fn($i) => '203.0.113.' . $i, range(1, 120))")[0] === 100);
+  const slow = name => Number(runPhp(`$a = new InkLists\\Auth(InkLists\\Db::open(getenv('INKLISTS_DB'))); $t = hrtime(true);
+    foreach (range(1, 5) as $i) { try { $a->login('${name}', str_repeat('x', 201), 'app', 'x', '192.0.2.' . $i); } catch (InkLists\\HttpError) {} } echo intdiv(hrtime(true) - $t, 1000);`, { INKLISTS_DB: s.db }));
+  const known = slow('Alex'), unknown = slow('nobody');
+  check('a very long password does not show which names exist', known > unknown / 3 && unknown > known / 3, [known, unknown]);
   check('without signing anyone else out', (await call(s, 'sync', {}, W)).ok);
   check('you cannot remove yourself', (await call(s, 'people/remove', { id: app.person.id }, W)).status === 422);
 
@@ -75,6 +87,11 @@ try {
   check('restore never overwrites a database', refused);
   check('a restored copy needs a new invite', admin(db2, 'people').includes('"joined":0'));
   check('and gives one', admin(db2, 'invite', 'alex').includes('#invite='));
+  const db3 = `${s.dir}/restored-full.sqlite`;
+  await call(s, 'people/invite', { id: kid.person.id }, W); admin(s.db, 'copy', `${priv}/now.sqlite`);
+  admin(db3, 'restore', `${priv}/now.sqlite`);
+  const left = JSON.parse(runPhp(`$p = InkLists\\Db::open(getenv('INKLISTS_DB')); echo json_encode([InkLists\\Db::row($p, 'SELECT count(*) n FROM devices')['n'], InkLists\\Db::row($p, 'SELECT count(*) n FROM invites')['n'], InkLists\\Db::row($p, 'SELECT count(password_hash) n FROM people')['n']]);`, { INKLISTS_DB: db3 }));
+  check('restoring a full copy signs out every phone but keeps passwords', left.join() === '0,0,2', left);
   check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":1,"to":1}');
   await call(s, 'logout', {}, W);
   check('signing out works', (await call(s, 'sync', {}, W)).status === 401);

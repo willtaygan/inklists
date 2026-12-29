@@ -3,6 +3,9 @@
 
 export const newId = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
+/** Half an emoji, left by a cut-off paste, makes the server refuse the whole request: send a stand-in for it. */
+const whole = op => ({ ...op, set: Object.fromEntries(Object.entries(op.set).map(([k, v]) => [k, typeof v === 'string' ? v.replace(/\p{Cs}/gu, '\ufffd') : v])) });
+
 /** Apply one waiting edit to a copy of the rows, the way the server will if nobody else changed them. */
 function overlay(rows, op) {
   const map = rows[op.type];
@@ -52,7 +55,7 @@ export class Store {
     for (const seen = new Set(); ;) {
       await this.load(); // another tab may have sent or added something
       const batch = this.waiting.slice(0, 200);
-      const reply = await this.send({ epoch: this.meta.epoch, cursor: this.meta.cursor, now: this.clock(), ops: batch.map(w => w.op) });
+      const reply = await this.send({ epoch: this.meta.epoch, cursor: this.meta.cursor, now: this.clock(), ops: batch.map(w => whole(w.op)) });
       const me = reply.me ?? this.meta.me;
       if (!reply.reset) for (const i of reply.items) if (i.changed_by !== me?.id) seen.add(i.id);
       await this.storage.commit({ reset: reply.reset, lists: reply.lists, items: reply.items, sent: batch.map(w => w.key),
@@ -93,9 +96,14 @@ export class IdbStorage {
     });
   }
   async tx(mode, work) {
-    const db = await this.db();
+    const start = db => db.transaction(['lists', 'items', 'waiting', 'meta'], mode);
+    const opening = this.db(), db = await opening;
+    let t;
+    try { t = start(db); } catch { // the phone dropped the connection while the app was in the background
+      if (this.open === opening) this.open = null;
+      t = start(await this.db());
+    }
     return new Promise((resolve, reject) => {
-      const t = db.transaction(['lists', 'items', 'waiting', 'meta'], mode);
       const out = work(n => t.objectStore(n));
       t.oncomplete = () => resolve(out());
       t.onabort = t.onerror = () => reject(t.error ?? new Error('storage failed'));

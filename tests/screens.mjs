@@ -10,6 +10,8 @@ const errors = [];
 try {
   const phone = async (invite, scheme = 'light') => {
     const ctx = await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url, colorScheme: scheme });
+    // Lets a test drop the phone's database connection the way iOS does to an app in the background.
+    await ctx.addInitScript(() => { const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...a) { const r = open.apply(this, a); r.addEventListener('success', () => { window.phoneDb = r.result; }); return r; }; });
     const page = await ctx.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', e => errors.push(String(e)));
@@ -63,6 +65,10 @@ try {
   await alex.screenshot({ path: `${shots}/3-edit.png` });
   await alex.getByLabel('Edit item').fill('Batteries'); await alex.getByRole('button', { name: 'Save' }).click();
   await ok('a rename reaches the other phone', () => item(robin, 'Batteries').waitFor());
+
+  await alex.evaluate(() => window.phoneDb.close());
+  await add(alex, 'Candles').catch(() => {});
+  await ok('edits still work after the phone dropped its database', () => item(robin, 'Candles').waitFor());
 
   // Without a signal
   await s.stop();

@@ -114,6 +114,13 @@ try {
   check('more than 200 changes at once is refused', (await send(Array(201).fill(twice))).status === 422);
   check('a missing phone clock is refused', (await send([twice], A, { now: null })).status === 422);
 
+  // --- Half an emoji (a cut-off paste) must not block the edits behind it. ---
+  const half = phone('A', now), H = id();
+  await half.store.edit([{ type: 'item', target: H, create: true, list: L, set: { text: 'Cake \ud83c' } }, { type: 'item', target: id(), create: true, list: L, set: { text: 'After the cake 🎂' } }]);
+  const sent = await half.store.sync().then(() => true, e => String(e));
+  const texts = [...half.store.items.values()].map(i => i.text);
+  check('half an emoji does not stop the phone from sending', sent === true && texts.includes('Cake \ufffd') && texts.includes('After the cake 🎂'), sent);
+
   // --- A list limited to chosen people. ---
   runPhp(`$p = InkLists\\Db::open(getenv('DB')); InkLists\\Db::run($p, "UPDATE lists SET audience = 'chosen' WHERE id = ?", ['${L}']);
     InkLists\\Db::run($p, "INSERT INTO list_people SELECT '${L}', id FROM people WHERE name = 'A'");`, { DB: server.db });
@@ -130,6 +137,15 @@ try {
   const purge = days => JSON.parse(runPhp(`echo json_encode((new InkLists\\Sync(InkLists\\Db::open(getenv('DB')), fn() => InkLists\\Db::nowMs() + ${days} * 86400000))->purge());`, { DB: server.db }));
   check('removed items are kept for 30 days', purge(29).items === 0);
   check('and then dropped', purge(31).items >= 1);
+  // A removal made long ago on a phone that was offline: everyone still gets 30 days to bring it back.
+  const lateId = id(), day = 86400000;
+  await send([op('item', lateId, { text: 'Late' }, { create: true, list: L, made_at: now() - 40 * day })]);
+  const late = await send([op('item', lateId, { deleted: true }, { made_at: now() - 31 * day })]);
+  check('a removal that arrives late is dated when it arrived', now() - late.items.find(i => i.id === lateId).deleted_at < 60000);
+  purge(0);
+  check('and is not dropped the same night', (await send([])).items.some(i => i.id === lateId));
+  purge(31);
+  check('but is after 30 days', !(await send([])).items.some(i => i.id === lateId));
   await away.store.edit([{ type: 'item', target: gone, set: { text: 'Still here?' } }]);
   await away.store.sync();
   check('a phone that was away drops it too, and is not stuck', !away.store.view().items.has(gone) && away.store.waiting.length === 0);

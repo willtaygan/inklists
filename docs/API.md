@@ -53,6 +53,9 @@ edits, with the same ids, again later.
 `status` is `applied`; `newer_kept` (someone's later edit stands); `skipped` (a clear or undo that no longer fits); `exists`; `gone`
 (removed over 30 days ago); or `rejected` with an `error`. None needs a retry, because the rows returned show the outcome.
 
+`deleted_at` in a reply is when the removal reached the server; an item can be restored for 30 days from then. Text must be whole
+characters: half of a surrogate pair makes the whole request fail with `400 bad_json`.
+
 ### How edits merge
 
 Each field merges on its own. An edit wins if the same device wrote the current value, or the phone had already seen that value

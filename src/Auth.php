@@ -14,7 +14,7 @@ final class Auth
     private const INVITE_LIFE = 7 * self::DAY;
     private const DEVICE_IDLE = 400 * self::DAY;
     private const WINDOW = 15 * 60_000;
-    private const MAX_PER_NAME = 10;
+    private const MAX_PER_NAME = 100; // from all addresses together: low enough to stop guessing, too high for one address to lock someone out
     private const MAX_PER_ADDRESS = 30;
     private const COST = ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1];
 
@@ -90,6 +90,9 @@ final class Auth
     public function login(string $name, string $password, string $kind, string $label, string $address): array
     {
         $key = self::nameKey($name);
+        // One home has a whole /64 of IPv6 addresses, so those count as one.
+        $ip = (string)@inet_pton($address);
+        $address = strlen($ip) === 16 ? bin2hex(substr($ip, 0, 8)) : $address;
         // The attempt is counted before the password is checked, so parallel guesses cannot slip past.
         Db::write($this->pdo, function () use ($key, $address): void {
             $now = Db::nowMs();
@@ -104,11 +107,11 @@ final class Auth
         });
         $person = Db::row($this->pdo, 'SELECT * FROM people WHERE name_key = ? AND active = 1', [$key]);
         $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match.');
-        if (($person['password_hash'] ?? null) === null) {
+        if (($person['password_hash'] ?? null) === null || strlen($password) > 200) {
             password_hash('x', PASSWORD_ARGON2ID, self::COST); // same wait as a real check, so names cannot be probed
             throw $wrong;
         }
-        if (strlen($password) > 200 || !password_verify($password, $person['password_hash'])) {
+        if (!password_verify($password, $person['password_hash'])) {
             throw $wrong;
         }
         return Db::write($this->pdo, function () use ($person, $key, $kind, $label, $wrong): array {

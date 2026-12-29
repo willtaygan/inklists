@@ -10,8 +10,9 @@ final class Snapshot
 {
     public const KEEP = 14;
 
-    /** @param bool $strip leave out passwords, invites and signed-in devices */
-    public static function take(string $source, string $destination, bool $strip): array
+    /** @param bool $strip leave out passwords, invites and signed-in devices
+     *  @param bool $signOut leave out invites and signed-in devices */
+    public static function take(string $source, string $destination, bool $strip, bool $signOut = false): array
     {
         $part = $destination . '.part';
         foreach ([$part, "{$part}-journal"] as $old) {
@@ -30,6 +31,9 @@ final class Snapshot
         if ($strip) {
             $to->exec('PRAGMA secure_delete = ON; BEGIN; DELETE FROM invites; DELETE FROM devices; DELETE FROM login_attempts;
                 UPDATE people SET password_hash = NULL; COMMIT; VACUUM');
+        }
+        if ($signOut) {
+            $to->exec('BEGIN; DELETE FROM invites; DELETE FROM devices; COMMIT');
         }
         $ok = $to->querySingle('PRAGMA integrity_check') === 'ok' && $to->querySingle('SELECT count(*) FROM pragma_foreign_key_check') === 0;
         $counts = [];
@@ -62,7 +66,8 @@ final class Snapshot
         return ['full' => $full, 'offsite' => $offsite, 'kept' => min(count($copies), self::KEEP)];
     }
 
-    /** Makes a new database from a copy. A new epoch makes every phone start its copy over. */
+    /** Makes a new database from a copy. A new epoch makes every phone start its copy over. Everyone has to sign in
+     *  again: the copy may be from before a lost phone was signed out. */
     public static function restore(string $copy, string $database): array
     {
         if (!is_file($copy)) {
@@ -73,7 +78,7 @@ final class Snapshot
                 throw new \RuntimeException("{$database}{$suffix} already exists; move it aside first");
             }
         }
-        $result = self::take($copy, $database, false);
+        $result = self::take($copy, $database, false, true);
         Db::migrate($database);
         Db::run(Db::open($database), 'UPDATE counter SET epoch = ?', [bin2hex(random_bytes(8))]);
         return $result['counts'];

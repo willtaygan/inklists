@@ -24,6 +24,9 @@ final class Sync
     private const MAX_TEXT = ['name' => 80, 'text' => 500];
     private const VISIBLE = "(l.audience = 'everyone' OR EXISTS (SELECT 1 FROM list_people v WHERE v.list_id = l.id AND v.person_id = ?))";
 
+    /** When a removal reached the server. The phone may have made it weeks before, and people get 30 days from here. */
+    private const REMOVED_AT = 'max(i.deleted_at, coalesce((SELECT a.at FROM applied_ops a WHERE a.op_id = i.deleted_op), 0))';
+
     /** @param ?\Closure(): int $clock for tests */
     public function __construct(private readonly PDO $pdo, private readonly ?\Closure $clock = null) {}
 
@@ -228,7 +231,7 @@ final class Sync
         $reset = $cursor === 0 || $epoch !== $c['epoch'] || $cursor < $c['purged_rev'];
         $since = $reset ? 0 : $cursor;
         $lists = Db::all($this->pdo, 'SELECT l.* FROM lists l WHERE l.rev > ? AND ' . self::VISIBLE . ' ORDER BY l.rev', [$since, $me['id']]);
-        $items = Db::all($this->pdo, 'SELECT i.* FROM items i JOIN lists l ON l.id = i.list_id WHERE i.rev > ? AND '
+        $items = Db::all($this->pdo, 'SELECT i.*, ' . self::REMOVED_AT . ' removed_at FROM items i JOIN lists l ON l.id = i.list_id WHERE i.rev > ? AND '
             . self::VISIBLE . ' ORDER BY i.rev', [$since, $me['id']]);
         return [
             'ok' => true, 'epoch' => $c['epoch'], 'cursor' => $c['rev'], 'reset' => $reset, 'results' => $results,
@@ -237,7 +240,7 @@ final class Sync
             ], $lists),
             'items' => array_map(static fn(array $i): array => [
                 'id' => $i['id'], 'list' => $i['list_id'], 'text' => $i['text'], 'done' => (bool)$i['done'],
-                'done_at' => $i['done_at'], 'deleted' => (bool)$i['deleted'], 'deleted_at' => $i['deleted_at'],
+                'done_at' => $i['done_at'], 'deleted' => (bool)$i['deleted'], 'deleted_at' => $i['deleted'] ? $i['removed_at'] : $i['deleted_at'],
                 'created_at' => $i['created_at'], 'changed_by' => $i['changed_by'], 'rev' => $i['rev'],
             ], $items),
         ];
@@ -248,9 +251,9 @@ final class Sync
     {
         return Db::write($this->pdo, function (): array {
             $old = $this->now() - self::KEEP_REMOVED_MS;
-            $gone = Db::row($this->pdo, 'SELECT max(rev) top, count(*) n FROM items WHERE deleted = 1 AND deleted_at < ?', [$old]);
+            $gone = Db::row($this->pdo, 'SELECT max(rev) top, count(*) n FROM items i WHERE deleted = 1 AND ' . self::REMOVED_AT . ' < ?', [$old]);
             if ($gone['n'] > 0) {
-                Db::run($this->pdo, 'DELETE FROM items WHERE deleted = 1 AND deleted_at < ?', [$old]);
+                Db::run($this->pdo, 'DELETE FROM items AS i WHERE deleted = 1 AND ' . self::REMOVED_AT . ' < ?', [$old]);
                 Db::run($this->pdo, 'UPDATE counter SET purged_rev = max(purged_rev, ?)', [$gone['top']]);
             }
             $ops = Db::run($this->pdo, 'DELETE FROM applied_ops WHERE at < ?', [$this->now() - 6 * self::KEEP_REMOVED_MS]);

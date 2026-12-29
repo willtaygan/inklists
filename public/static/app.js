@@ -199,7 +199,7 @@ function listsScreen(archived) {
     h('h1', {}, archived ? 'Archived lists' : 'Lists'), statusLine(), hint || null, ul, empty,
     ...(archived ? [] : [addRow('New list', 'New list', async name => {
       const id = newId();
-      await edit([{ type: 'list', target: id, create: true, set: { name: name.slice(0, 80) } }]);
+      await edit([{ type: 'list', target: id, create: true, set: { name: [...name].slice(0, 80).join('') } }]);
       location.hash = `#/list/${id}`;
     }), more]));
   refresh = () => {

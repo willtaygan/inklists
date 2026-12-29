@@ -43,7 +43,9 @@ your other sites answer as before, and puts the old file back if they do not.
 login may read it. `tools/collect_copy.py` does the collecting on Windows.
 
 **Restore.** Move `lists.sqlite*` out of `/var/lib/inklists/data`, put the copy in that folder owned by `inklists`, then run
-`sudo inklists-admin restore /var/lib/inklists/data/THE-COPY.sqlite`. After restoring a copy without passwords, invite everyone again.
+`sudo inklists-admin restore /var/lib/inklists/data/THE-COPY.sqlite`. Everyone has to sign in again. A restored copy also
+brings back people you removed and passwords changed since it was made: check Settings, remove whoever should not be there, and send
+new invites. After restoring a copy without passwords, invite everyone.
 
 ## Good to know
 
