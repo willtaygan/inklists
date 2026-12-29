@@ -91,7 +91,7 @@ fi
 chown --reference=$live "$new"
 chmod --reference=$live "$new"
 adapt() { runuser -u caddy -- env HOME=/var/lib/caddy caddy adapt --config "$1" --adapter caddyfile "${@:2}" 2>"$err"; }
-adapt "$new" --validate >/dev/null || { cat "$err" >&2; fail "$(caddy version | cut -d' ' -f1) rejected the new file, for the reason above; nothing changed. An older Caddy may need an upgrade."; }
+adapt "$new" --validate >/dev/null || { cat "$err" >&2; fail "$(caddy version | cut -d' ' -f1) rejected the new file, for the reason above; nothing changed. Two known causes: an older Caddy that needs an upgrade, or imported files with values that only the Caddy service knows; those cannot be checked from here."; }
 
 # The reload would also bring in edits that someone made to the file but did not load yet. Those are theirs to load.
 was=$(adapt "$back") || { cat "$err" >&2; fail 'Caddy cannot read the present file; nothing changed.'; }

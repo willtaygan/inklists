@@ -62,7 +62,7 @@ new invites. After restoring a copy without passwords, invite everyone.
 
 - `src/`: the server. `public/index.php`: its only entry point. `public/static/`: the web app. `docs/API.md`: the API.
 - Tests: `npm install`, `npx playwright install webkit`, `npm test`. They use Safari's engine and Microsoft Edge.
-- `bash tests/rehearse.sh` (Windows with WSL, about 2 minutes) tries the real package on a throwaway Ubuntu machine: install, 40
+- `bash tests/rehearse.sh` (Windows with WSL, about 4 minutes) tries the real package on a throwaway Ubuntu machine: install, 40
   edits at once, bad upgrades, rollback, a restore, a reboot, removal. Put two downloads in `build/rehearsal/` first:
   `ubuntu.tar.gz` (the Ubuntu 24.04 WSL root filesystem, from cloud-images.ubuntu.com) and `caddy.tar.gz` (a `linux_amd64` release
   from github.com/caddyserver/caddy).
