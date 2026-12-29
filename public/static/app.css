@@ -1,12 +1,12 @@
-/* Dark gray ink on white paper. Ticking draws a pen line through the words; a gray band marks
+/* Dark gray ink on white paper. Ticking draws a blue line through the words; a gray band marks
    what someone else just changed. Everything else stays quiet. */
-:root { /* ink is for words, pen for buttons, boxes and ticks */
+:root { /* ink is for words, pen for buttons and boxes, done only for what is ticked */
   color-scheme: light dark;
-  --ink: #1c1c1c; --pen: #3d3d3d; --paper: #ffffff; --rule: #dedede; --soft: #5e5e5e; --mark: #e8e8e8; --warn: #a3262a;
+  --ink: #1c1c1c; --pen: #3d3d3d; --paper: #ffffff; --rule: #dedede; --soft: #5e5e5e; --mark: #e8e8e8; --warn: #a3262a; --done: #2f5b87;
   --head: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #f0f0f0; --pen: #d0d0d0; --paper: #141414; --rule: #363636; --soft: #a6a6a6; --mark: #3a3a3a; --warn: #ff9d9a; }
+  :root { --ink: #f0f0f0; --pen: #d0d0d0; --paper: #141414; --rule: #363636; --soft: #a6a6a6; --mark: #3a3a3a; --warn: #ff9d9a; --done: #9cc3e8; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -50,9 +50,9 @@ li { display: flex; align-items: center; border-bottom: 1px solid var(--rule); }
 
 .tick { flex: none; width: 48px; height: 52px; margin-left: -.5rem; display: grid; place-items: center; }
 .tick::before { content: ""; width: 24px; height: 24px; border: 2px solid var(--pen); border-radius: 50%; }
-.tick[aria-checked=true]::before { background: var(--pen); box-shadow: inset 0 0 0 4px var(--paper); }
+.tick[aria-checked=true]::before { border-color: var(--done); background: var(--done); box-shadow: inset 0 0 0 4px var(--paper); }
 .words { flex: 1; text-align: left; min-height: 52px; padding: .75rem 0; overflow-wrap: anywhere; min-width: 0; }
-.words span { background: linear-gradient(currentColor, currentColor) 0 55% / 0 2px no-repeat; transition: background-size .3s ease-out; }
+.words span { background: linear-gradient(var(--done), var(--done)) 0 55% / 0 2px no-repeat; transition: background-size .3s ease-out; }
 .done .words { color: var(--soft); }
 .done .words span { background-size: 100% 2px; }
 .news { animation: news 3s ease-out; }
