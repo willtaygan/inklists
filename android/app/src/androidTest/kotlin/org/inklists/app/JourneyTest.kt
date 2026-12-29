@@ -44,6 +44,13 @@ class JourneyTest {
     /** Completed and hidden: it has left the page, and the count and Undo are there. */
     private fun hidden(item: String, count: Int) { gone(item); see("Completed ($count)"); see("Undo") }
     private fun top(text: String) = phone.onNode(hasText(text)).fetchSemanticsNode().boundsInRoot.top
+    /** The list page, and no other, has a pencil or says that it is empty, above its Add. */
+    private fun onList() = phone.waitUntil(20_000) { phone.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() && phone.onAllNodes(hasText("Refresh") or hasText("Loading…")).fetchSemanticsNodes().isNotEmpty() }
+    /** The row at the end of a list, reached with the arrow a finger would use. */
+    private fun listSettings() {
+        settle(); repeat(20) { if (phone.onAllNodes(hasText("List settings") and hasClickAction()).fetchSemanticsNodes().isEmpty()) { phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 150f) }; settle() } }
+        press("List settings"); see("Rename list")
+    }
     private fun back() { settle(); phone.onNodeWithContentDescription("Back").performClick() }
     private fun pencil(item: String) { settle(); phone.onNodeWithContentDescription("Edit $item", substring = true).performClick() }
     private fun sent() = phone.waitUntil(20_000) { (phone.activity.application as InkLists).store.view.value.waiting == 0 }
@@ -54,7 +61,7 @@ class JourneyTest {
         f.outputStream().use { InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     private fun signIn(password: String) { type("Server address", server); type("Your name", "A"); type("Password", password); press("Sign in") }
-    private fun addItems(vararg items: String) { press("Add"); for (i in items) { type("Item", i); press("Add"); see("Added: $i") }; press("Done"); see("Options") }
+    private fun addItems(vararg items: String) { press("Add"); for (i in items) { type("Item", i); press("Add"); see("Added: $i") }; press("Done"); onList() }
 
     @Test fun step1_signInAddTickUndoClear() {
         see("Server address"); shot("01-sign-in")
@@ -65,18 +72,18 @@ class JourneyTest {
         signIn("wrong"); see("do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
         signIn("A-password"); see("No lists yet")
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
-        press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); see("Options")
+        press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); onList()
         see("Bread")
         // Completed items are hidden at first, and Undo is there at once.
         phone.onNodeWithText("Completed", substring = true).assertDoesNotExist()
         tick("Milk"); hidden("Milk", 1); phone.onNodeWithText("Clear completed").assertDoesNotExist(); press("Undo"); ticked("Milk", false); phone.onNodeWithText("Undo").assertDoesNotExist()
-        gone("Completed"); tick("Milk"); hidden("Milk", 1)
+        gone("Completed ("); tick("Milk"); hidden("Milk", 1)
         val before = top("Completed (1)"); settle(); val show = phone.onNodeWithText("Show").fetchSemanticsNode().boundsInRoot.center
         phone.onRoot().performTouchInput { click(show) }; see("Hide"); phone.onRoot().performTouchInput { click(show) }; Thread.sleep(300) // a double tap opens it, and does not close it again
         ticked("Milk", true); assertEquals("opening it moves nothing", before, top("Completed (1)")); phone.onNodeWithContentDescription("Hide completed").assertIsDisplayed()
         phone.onNode(isToggleable() and hasText("Milk") and hasStateDescription("Completed")).assertIsDisplayed()
         assertTrue("after the items it removes", top("Clear completed") > top("Milk"))
-        press("Clear completed"); gone("Milk"); gone("Completed"); press("Undo"); ticked("Milk", true); sent()
+        press("Clear completed"); gone("Milk"); gone("Completed ("); see("Cleared 1 item. You can restore it for 30 days in List settings."); shot("23-cleared"); press("Undo"); ticked("Milk", true); sent()
         press("Clear completed"); gone("Milk"); sent()
         tick("Eggs"); ticked("Eggs", true); box("Bread").assertIsDisplayed(); press("Hide"); hidden("Eggs", 1); press("Undo"); ticked("Eggs", false); sent()
         addItems("Mistake"); see("Mistake"); press("Undo"); gone("Mistake"); sent()
@@ -91,9 +98,23 @@ class JourneyTest {
         press("Undo"); ticked("Oat bran", false)
         pencil("Oat bran"); see("Edit item"); shot("04-edit"); back(); see("New"); ticked("Oat bran", false)
         back(); see("New list"); press("Groceries"); see("Oat bran"); phone.onNodeWithText("New").assertDoesNotExist()
-        press("Options"); shot("05-options"); press("Removed items"); see("Milk"); shot("06-removed"); settle(); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Nothing was removed", or = "Mistake")
-        back(); back(); see("Milk"); sent()
+        listSettings(); shot("05-options"); press("Restore removed items"); see("Milk"); shot("06-removed"); settle(); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Restored “Milk”. It is under Completed.")
+        back(); see("Archive list"); back(); see("Milk"); sent()
         back(); shot("07-lists")
+    }
+    /** The everyday jobs from start to finish, pressing only words that are on the page. */
+    @Test fun step2b_jobs() {
+        see("Empty"); phone.onNodeWithText("Archived lists").assertDoesNotExist()
+        press("New list"); type("Name of the list", "Picnic"); press("Make list"); see("Nothing on this list yet"); see("List settings")
+        addItems("Plates", "Cups"); tick("Plates"); press("Hide"); gone("Plates")
+        // A double tap on the last item: List settings comes up to where it was, and is not opened.
+        settle(); val last = box("Cups").fetchSemanticsNode().boundsInRoot.center; phone.onRoot().performTouchInput { click(last) }; gone("Cups"); phone.onRoot().performTouchInput { click(last) }; Thread.sleep(400); onList()
+        back(); see("All done")
+        press("Picnic"); listSettings(); press("Rename list"); type("Name of the list", "Beach picnic"); press("Save"); see("Completed (2)"); see("Beach picnic")
+        listSettings(); press("Archive list"); see("New list"); see("“Beach picnic” is now under Archived lists."); shot("24-archived"); phone.onNode(hasText("Beach picnic") and hasClickAction()).assertDoesNotExist()
+        press("Archived lists"); press("Beach picnic"); see("This list is archived."); back(); see("Archived lists"); press("Beach picnic")
+        listSettings(); press("Bring back from archive"); see("New list"); see("“Beach picnic” is back among your lists."); press("Beach picnic"); onList(); press("Show"); ticked("Cups", true); back(); phone.onNodeWithText("Archived lists").assertDoesNotExist(); sent()
+        press("Settings"); see("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone."); phone.onNodeWithText("Archived lists").assertDoesNotExist(); back(); see("New list")
     }
     private fun see(a: String, or: String) = phone.waitUntil(20_000) { listOf(a, or).any { phone.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() } }
 
@@ -139,7 +160,7 @@ class JourneyTest {
         type("Item", "Only once"); settle(); slowly { now(hasText("Add")); phone.activityRule.scenario.recreate() }
         see("Added: Only once"); typed("Only once").assertDoesNotExist(); settle()
         type("Item", "And leave"); settle(); slowly { now(hasText("Done")); phone.activityRule.scenario.recreate() }
-        see("Options"); sent()
+        onList(); sent()
     }
     /** What the server cannot keep is told on every page until it is read; a half-typed item waits behind it. */
     private fun refused(text: String) { val app = phone.activity.application as InkLists
@@ -159,7 +180,7 @@ class JourneyTest {
             val window = phone.activity.window.decorView; val keys = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
             assertTrue("the keyboard is open", keys > 0); assertTrue(it.boundsInWindow.bottom <= window.height - keys) }
         repeat(2) { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK) }; settle(); see("shed today") // Back twice only closes the keyboard
-        press("Save"); see("Options")
+        press("Save"); onList()
         // A second tap, while the rows have just moved up under the finger, ticks nothing.
         settle(); val spot = box("Item 1").fetchSemanticsNode().boundsInRoot.center
         phone.onRoot().performTouchInput { click(spot) }; phone.waitUntil(5_000) { box("Item 2").fetchSemanticsNode().boundsInRoot.contains(spot) }
@@ -167,7 +188,7 @@ class JourneyTest {
         // Nor does one that lands just after a page opened.
         back(); see("New list"); settle(); val row = phone.onNode(hasText("Camping") and hasClickAction()).fetchSemanticsNode().boundsInRoot.center
         phone.onRoot().performTouchInput { click(row) }; see("Item 1"); phone.onRoot().performTouchInput { click(row) }; Thread.sleep(300)
-        assertEquals(0, phone.onAllNodes(isToggleable() and isOn()).fetchSemanticsNodes().size); see("Options"); settle()
+        assertEquals(0, phone.onAllNodes(isToggleable() and isOn()).fetchSemanticsNodes().size); onList(); settle()
         box("Item 1").assertIsDisplayed(); phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 200f) }
         phone.waitUntil(5_000) { phone.onAllNodes(isToggleable() and hasText("Item 1")).fetchSemanticsNodes().isEmpty() }; see("Item 6"); shot("11-scrolled")
         pencil("Item 6"); see("Edit item"); back(); see("Item 6"); phone.onNode(isToggleable() and hasText("Item 1")).assertDoesNotExist() // still where it was

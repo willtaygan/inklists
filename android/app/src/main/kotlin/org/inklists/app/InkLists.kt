@@ -128,15 +128,15 @@ class InkLists : Application() {
 
     // ---- Edits and Undo ----
     /** Save edits, then send them. Undo offers to take back the last ones in [list]; changes that cannot be undone end it. */
-    fun edit(list: String?, changes: List<Change>) = edit(list, changes, "", Saving())
-    /** The same, for a page that waits until it is saved: see [saves]. */
-    fun edit(list: String?, changes: List<Change>, visit: String, waits: Saving) {
+    fun edit(list: String?, changes: List<Change>, say: String = "") = edit(list, changes, "", Saving(), say)
+    /** The same, for a page that waits until it is saved: see [saves]. [say]: what to tell the person then. */
+    fun edit(list: String?, changes: List<Change>, visit: String, waits: Saving, say: String = "") {
         fun over(ok: Boolean) { if (saves[visit] === waits) saves[visit] = Saving(waits.typed, waits.leave, ok) }
         if (visit.isNotEmpty()) saves[visit] = waits
         saving({ over(false) }) {
             val done = store.edit(changes)
             if (done.ops.isNotEmpty()) undo = if (list != null && done.undo.isNotEmpty()) list to done.undo else null
-            over(true)
+            over(true); notice = say
         }
     }
     fun undoLast() = saving {

@@ -160,13 +160,15 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
 // ---- Lists ----
 @Composable
 fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
-    val left = remember(view) { view.items.values.filter { !it.done && !it.deleted }.groupingBy { it.list }.eachCount() }
+    val left = remember(view) { view.items.values.filter { !it.deleted }.groupBy { it.list }.mapValues { (_, all) -> all.count { !it.done } } }
+    val more = !archived && remember(view) { view.lists.values.any { it.archived } }
     val lists = remember(view) { view.lists.values.filter { it.archived == archived }.sortedWith(compareBy({ it.createdAt }, { it.id })) }
     Page(if (archived) "Archived lists" else "Lists", onBack = if (archived) nav::back else null, action = if (archived) null else "Settings" to { nav.open("settings") }, scroll = false,
         buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
         if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else "No lists yet. Make your first one, like “Groceries”.")
-        Rows(listOf(lists.map { it.id }, app.problem.isEmpty(), app.notice)) {
-            items(lists) { l -> BigRow(l.name, left[l.id]?.let { "$it left" } ?: "Nothing left") { nav.open("list/${l.id}") } }
+        Rows(listOf(lists.map { it.id }, more, app.problem.isEmpty(), app.notice)) {
+            items(lists) { l -> BigRow(l.name, when (val n = left[l.id]) { null -> "Empty"; 0 -> "All done"; else -> "$n left" }) { nav.open("list/${l.id}") } }
+            if (more) item { BigRow("Archived lists") { nav.open("archived") } }
         }
         Status(app, view)
     }
@@ -208,9 +210,9 @@ private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, befo
 
 @Composable
 fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
-    val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Status(app, view); Words("This list is not on this phone.") }
+    val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Status(app, view); Words("This list is not on this phone. It may be new, or no longer shared with you.") }
     val (completed, open) = remember(view) { view.items.values.filter { it.list == id && !it.deleted }.sortedWith(byAge).partition { it.done } }
-    Page(list.name, onBack = nav::back, action = "Options" to { nav.open("options/$id") }, scroll = false, buttons = {
+    Page(list.name, onBack = nav::back, scroll = false, buttons = {
         OtherButton(if (app.refreshing) "Loading…" else "Refresh", app::refresh)
         // Keeps its place when there is nothing to undo, so the other two never move.
         if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
@@ -222,7 +224,8 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
         Rows(listOf(open.map { it.id }, completed.isEmpty(), show, if (show) completed.map { it.id } else null, list.archived, app.problem.isEmpty(), app.notice)) {
             // No keys: with them, completing the top row would scroll the list down after it.
             items(open) { ItemLine(app, nav, it) }
-            if (completed.isEmpty()) return@Rows
+            fun last() = item { BigRow("List settings") { nav.open("options/$id") } }
+            if (completed.isEmpty()) return@Rows last()
             // As high as the row it takes the place of, so nothing moves.
             if (open.isEmpty()) item { Box(Modifier.fillMaxWidth().lineBelow().heightIn(min = rowHeight()), Alignment.CenterStart) { Words("Everything here is completed.") } }
             item {
@@ -233,14 +236,15 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
                     Press(if (show) "Hide" else "Show", if (show) "Hide completed" else "Show completed") { app.showCompleted(!show) }
                 }
             }
-            if (!show) return@Rows
+            if (!show) return@Rows last()
             items(completed) { ItemLine(app, nav, it) }
             // Down here it can only be pressed when what it removes is on the page.
             item {
                 Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), Arrangement.End, Alignment.CenterVertically) {
-                    Press("Clear completed") { app.edit(id, completed.map { item(it.id, "deleted", true, onlyIfDone = true) }) }
+                    Press("Clear completed") { app.edit(id, completed.map { item(it.id, "deleted", true, onlyIfDone = true) }, "Cleared ${completed.size} ${if (completed.size == 1) "item. You can restore it" else "items. You can restore them"} for 30 days in List settings.") }
                 }
             }
+            last()
         }
         Status(app, view)
     }
@@ -297,12 +301,14 @@ fun ItemPage(app: InkLists, view: View, nav: Nav, id: String) {
 fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
     val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Words("This list is not on this phone.") }
     val here = remember { nav.here }
-    val saving = saving(app, here) { nav.homeFrom(here) }
-    Page(list.name, onBack = nav::back) {
+    val saving = saving(app, here) { nav.homeFrom(here); app.notice = if (list.archived) "“${list.name}” is now under Archived lists." else "“${list.name}” is back among your lists." }
+    Page("List settings", onBack = nav::back) {
         Notice(app.notice)
-        BigRow("Rename") { nav.open("rename/$id") }
-        BigRow("Removed items") { nav.open("removed/$id") }
-        BigRow(if (list.archived) "Bring back from archive" else "Archive", opens = false) {
+        Words(list.name, bold = true)
+        HorizontalLine()
+        BigRow("Rename list") { nav.open("rename/$id") }
+        BigRow("Restore removed items", about = "Items removed in the last 30 days.") { nav.open("removed/$id") }
+        BigRow(if (list.archived) "Bring back from archive" else "Archive list", about = if (list.archived) "Puts it among your lists again." else "Puts this list away. Nothing is deleted.", opens = false) {
             if (!saving) app.edit(null, listOf(Change("list", id, mapOf("archived" to JsonPrimitive(!list.archived)))), here, Saving())
         }
     }
@@ -317,7 +323,7 @@ fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
             items(rows) { i ->
                 Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), verticalAlignment = Alignment.CenterVertically) {
                     TextMMD(i.text, Modifier.weight(1f).padding(start = SIDE), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Press("Restore", "Restore ${i.text}") { app.edit(null, listOf(item(i.id, "deleted", false))) }
+                    Press("Restore", "Restore ${i.text}") { app.edit(null, listOf(item(i.id, "deleted", false)), "Restored “${i.text.take(40)}”." + if (i.done) " It is under Completed." else "") }
                 }
             }
         }
@@ -331,9 +337,8 @@ fun SettingsPage(app: InkLists, view: View, nav: Nav) = Page("Settings", onBack 
     Words("Signed in as ${view.meta.me?.name}.", bold = true)
     Words(view.meta.server.substringAfter("://"))
     HorizontalLine()
-    BigRow("Archived lists") { nav.open("archived") }
     BigRow("Sign out of this phone") { nav.open("signout") }
-    Words("To invite people or see signed-in devices, open InkLists in a web browser.")
+    Words("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone.")
     Words("Version ${BuildConfig.VERSION_NAME}")
     Status(app, view)
 }

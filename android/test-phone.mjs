@@ -64,6 +64,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     await send(more); await add(more[1].target, ...Array.from({ length: 24 }, (_, n) => n === 2 ? 'A long one: tent pegs, the spare guy ropes and the big mallet from the shed' : `Item ${n + 1}`));
     await step('step2_newLabels');
     ok('server: Milk was restored', await has('Milk', { deleted: false }));
+    await step('step2b_jobs');
     await signal(false);
     await step('step3_offlineEdits');
     await step('step4_stillThereAfterARestart');
