@@ -662,16 +662,16 @@ async function settingsScreen(from) {
         await navigator.clipboard.writeText(url); e.target.textContent = 'Copied';
       } }, navigator.share ? 'Share link' : 'Copy link'), h('button', { class: 'link', onclick: close }, 'Close')));
   };
-  let drawn = false;
+  let drawn = false, box, last = 0, asking = false;
   const draw = act(async () => {
-    const here = location.hash;
+    const here = location.hash, mine = ++last;
     const [{ devices }, people] = await Promise.all([api('devices'), me.is_admin ? api('people').then(r => r.people) : null]).catch(e => {
       if (drawn || e.status === 401) throw e;
       rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => settingsScreen(from) }, 'Try again'));
       return [{}];
     });
-    if (!devices || location.hash !== here) return;
-    drawn = true;
+    if (!devices || location.hash !== here || mine !== last) return; // a slow answer must not wipe what is typed since
+    drawn = true; box = canInvite(me);
     rest.replaceChildren(...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
     addRow('Name of someone to invite', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)].filter(Boolean) : []),
@@ -694,7 +694,7 @@ async function settingsScreen(from) {
     }, 'danger']);
   refresh = () => { // an admin may allow it, or stop it, while this is open
     const now = store.meta.me;
-    if (now && canInvite(now) !== canInvite(me)) { me = now; draw(); }
+    if (now && drawn && !asking && canInvite(now) !== box) { me = now; asking = true; draw().finally(() => { asking = false; }); } // again next time if it fails
   };
   await draw();
   out.hidden = false;

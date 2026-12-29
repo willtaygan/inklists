@@ -161,6 +161,7 @@ try {
   check('and gets no Invite button', await his.getByRole('button', { name: 'Invite someone' }).count() === 0);
   await his.goto('/#/settings'); await his.getByRole('heading', { name: 'Signed-in devices' }).waitFor();
   check('nor an invite box', await his.getByLabel('Name of someone to invite').count() === 0);
+  let failed = 0; await his.route('**/api/v1/devices', r => failed++ ? r.continue() : r.abort());
   await mine.goto('/#/settings'); await go(mine, 'Manage Ben');
   await ok('the admin sees that Ben cannot invite', () => mine.getByRole('button', { name: /^Can invite other people: No/ }).waitFor());
   await both4(mine, '13-can-invite-phone');
@@ -168,6 +169,7 @@ try {
   await ok('allows it, and is told so', () => mine.getByText('Ben can now invite other people, in Settings.').waitFor());
   await go(mine, 'Manage Ben'); await ok('and the menu says Yes', () => mine.getByRole('button', { name: /^Can invite other people: Yes/ }).waitFor()); await go(mine, 'Close');
   await ok('the invite box comes up in the Settings Ben has open', () => his.getByLabel('Name of someone to invite').waitFor({ timeout: 10000 }));
+  check('it is asked for again if that fails', failed > 1);
   await call(s, 'people/can-invite', { id: who.Ben, on: false }, tokens.Ann);
   await ok('and goes when it is taken back', () => his.getByLabel('Name of someone to invite').waitFor({ state: 'detached', timeout: 10000 }));
   await call(s, 'people/can-invite', { id: who.Ben, on: true }, tokens.Ann); await his.getByLabel('Name of someone to invite').waitFor({ timeout: 10000 });
