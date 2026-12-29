@@ -9,7 +9,7 @@ const css = readFileSync(`${root}/public/static/app.css`, 'utf8');
 // The part only an iPhone uses, with the size it would give there: 14 is its smallest, 17 what it starts with, 53 its largest.
 const iphone = px => (css.match(/@supports \(font: -apple-system-body\)[^{]*\{([\s\S]*?\n)\}/)?.[1] ?? '').replace('font: -apple-system-body', `font-size: ${px}px`);
 try {
-  browsers.push(await webkit.launch(), await chromium.launch({ channel: 'msedge' }));
+  for (const [kind, options] of [[webkit], [chromium, { channel: 'msedge' }]]) browsers.push(await kind.launch(options)); // one by one: the first is closed if the second fails
   const open = async (browser, name, options) => {
     const p = await (await browser.newContext({ baseURL: s.url, bypassCSP: true, serviceWorkers: 'block', colorScheme: 'light', ...options })).newPage();
     p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e))); p.on('dialog', d => d.accept());

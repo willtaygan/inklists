@@ -63,8 +63,8 @@ let drawnFor;
 const whose = () => signedIn() ? store.meta.since ?? '' : null;
 tabs?.addEventListener('message', async () => {
   await store.load();
-  if (whose() === drawnFor || location.hash.startsWith('#invite=')) return refresh();
-  go();
+  if (whose() === drawnFor) return refresh();
+  if (location.hash.startsWith('#invite=')) { drawnFor = whose(); refresh(); } else go();
   pump();
 });
 addEventListener('online', pump);
@@ -324,14 +324,24 @@ async function accept(invite, name, password) {
 }
 async function welcome(invite) {
   show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your invite…'));
-  const me = signedIn() ? store.meta.me.name : null;
+  const here = location.hash, user = () => signedIn() ? store.meta.me.name : null;
   let name;
   try { ({ name } = await api('invite/check', { invite })); } catch (e) {
+    if (location.hash !== here) return;
     return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
-      e.status === 410 ? link(me ? 'Open my lists' : 'Go to sign in', '#/') : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
+      e.status === 410 ? link(user() ? 'Open my lists' : 'Go to sign in', '#/') : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
   }
-  const other = me && me.toLowerCase() !== name.toLowerCase() && h('div', { class: 'hint' },
-    h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/'));
+  if (location.hash !== here) return; // left meanwhile
+  const other = h('div', { class: 'hint' });
+  let drawn;
+  refresh = () => { // someone may sign in or out in another window
+    const me = user();
+    if (me === drawn) return;
+    drawn = me;
+    other.hidden = !me || me.toLowerCase() === name.toLowerCase();
+    other.replaceChildren(h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/'));
+  };
+  refresh();
   show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
     async ({ password, again }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
@@ -541,8 +551,9 @@ async function sharingScreen(id) {
       if (e.status === 401) return signedOut(since);
       throw e;
     }
+    if (!f.isConnected) return; // left meanwhile: another page may have a choice of its own
     unsavedChoice = false;
-    if (location.hash === here) goAndSay(`#/list/${id}`, `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}`);
+    goAndSay(`#/list/${id}`, `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}`);
   }, 'Save', h('div', { role: 'radiogroup', 'aria-label': 'Who sees this list' }, Object.entries(SHARED).filter(([value]) => others.length || value !== 'chosen').map(([value, [title, about]]) =>
     pick('radio', value, now.shared === value, title, h('small', { class: 'soft' }, about)))), names);
   const flip = () => { names.hidden = new FormData(f).get('with') !== 'chosen'; };
