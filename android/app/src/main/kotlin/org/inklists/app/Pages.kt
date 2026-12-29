@@ -58,7 +58,7 @@ private fun Status(app: InkLists, view: View) {
 @Composable
 fun LostPage(app: InkLists, view: View) = Page("Not saved", changes = view.lost, buttons = { MainButton("OK") { app.read(view.refused) } }) {
     Notice(app.notice)
-    Words("InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.")
+    Words("InkLists could not keep these changes. The list or item may be gone, or no longer shared with you. Add them again if you still need them.")
     HorizontalLine()
     for (l in view.lost) Words(l, bold = true)
 }

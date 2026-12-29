@@ -171,7 +171,9 @@ class InkLists : Application() {
         val meta = store.view.value.meta
         if (!meta.signedIn) throw Refused(401, "signed_out", "You were signed out of InkLists.")
         try { return call(meta.server, token(meta)) } catch (e: Refused) {
-            if (e.signedOut) sync() // which hears the same if it is still so, and takes care of it
+            // Signed out: this hears the same if it is still so, and takes care of it. No answer: it may have been saved all the
+            // same, so look; without a signal, the list then says that it shows what this phone last saw.
+            if (e.signedOut || e.status == 0) sync()
             throw if (e.status == 0) Refused(0, e.error, NO_SIGNAL) else e
         } catch (_: KeyLost) { sync(); throw Refused(0, "key_lost", "This phone can no longer open its sign-in.") }
     }

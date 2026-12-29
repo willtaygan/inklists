@@ -115,9 +115,11 @@ class JourneyTest {
         back(); see("Archive list"); press("Shared with"); see("Only the people you choose."); box("B").assertIsOn() // nothing changed, nothing asked
         press("Everyone"); phone.onNode(isToggleable()).assertDoesNotExist()
         settle(); val taps = listOf("Save", "Just me").map { phone.onNode(hasText(it) and hasClickAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!! }
-        phone.runOnUiThread { taps.forEach { it() } }; see("Saved. Shared with: Everyone.") // a choice changed while it is being saved; see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
+        phone.runOnUiThread { taps.forEach { it() } }; see("Saved. Shared with: Everyone.") // a choice changed while it is being saved
+        see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
         // Without an answer nobody knows whether it was saved, so leaving does not claim that nothing changed.
-        press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list"); signal(true); Thread.sleep(3000)
+        press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list")
+        back(); see("Offline. Showing what this phone last saw."); signal(true); Thread.sleep(3000)
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
