@@ -111,7 +111,8 @@ people changing the same field within a few seconds of each other may come out e
 `people/add {"name"}` invites someone new and returns `{"person": {"id", "name", "invite"}}`. For an admin, and for people an admin allowed it:
 `can_invite` in `me` is true for both. Others get `403 admin_only`. Only an admin can bring back someone who was removed, with the lists
 only they could see: anyone else who uses that name gets `409 was_removed`. Someone who is not an admin can send a name they invited
-again, until that person has joined: the reply has a new link, and the earlier one stops working. Others get `409 name_taken`.
+again, until that person has joined or an admin made them a newer link: the reply has a new link, and the earlier one stops working.
+Otherwise it is `409 name_taken`.
 
 For an admin only: `people` (each with `is_admin`, `can_invite` and `joined`), `people/can-invite {"id", "on": true}` (or `false`), `people/invite {"id"}`
 (a new link, also for a forgotten password), `people/remove {"id"}`.

@@ -36,9 +36,9 @@ final class Auth
             throw new HttpError(422, 'bad_name', 'Use a name of 1 to 40 characters.');
         }
         $limited = $by !== null && !$by['is_admin'];
-        if ($has = Db::row($this->pdo, 'SELECT id, name, password_hash FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
+        if ($has = Db::row($this->pdo, 'SELECT id, name FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
             // Someone who is not an admin cannot open the people list, so this is how they get back a link they lost.
-            if ($limited && $has['password_hash'] === null && Db::row($this->pdo, 'SELECT 1 FROM invites WHERE person_id = ? AND made_by = ?', [$has['id'], $by['id']])) {
+            if ($limited && Db::row($this->pdo, 'SELECT 1 FROM invites WHERE person_id = ? AND made_by = ?', [$has['id'], $by['id']])) {
                 return ['id' => $has['id'], 'name' => $has['name'], 'invite' => $this->invite($has['id'], $by)];
             }
             throw new HttpError(409, 'name_taken', 'Someone already has that name.');
@@ -68,8 +68,16 @@ final class Auth
     {
         $token = bin2hex(random_bytes(24));
         Db::write($this->pdo, function () use ($personId, $token, $by): void {
-            if (!Db::row($this->pdo, 'SELECT 1 FROM people WHERE id = ? AND active = 1', [$personId])) {
-                throw new HttpError(404, 'no_person', 'That person was not found.');
+            $person = Db::row($this->pdo, 'SELECT password_hash FROM people WHERE id = ? AND active = 1', [$personId])
+                ?? throw new HttpError(404, 'no_person', 'That person was not found.');
+            if ($by !== null) { // asked here, where nobody can join or be removed in between
+                $may = Db::row($this->pdo, 'SELECT is_admin, can_invite FROM people WHERE id = ? AND active = 1', [$by['id']]);
+                if (!$may || !$may['can_invite']) {
+                    self::requireAdmin($may ?? ['is_admin' => false]);
+                }
+                if (!$may['is_admin'] && ($person['password_hash'] !== null || Db::row($this->pdo, 'SELECT 1 FROM invites WHERE person_id = ? AND made_by IS NOT ?', [$personId, $by['id']]))) {
+                    throw new HttpError(409, 'name_taken', 'Someone already has that name.');
+                }
             }
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ?', [$personId]);
             Db::run($this->pdo, 'INSERT INTO invites(token_hash, person_id, expires_at, made_by) VALUES (?,?,?,?)',

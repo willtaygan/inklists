@@ -70,6 +70,13 @@ try {
   const hal3 = await call(s, 'people/invite', { id: hal.person.id }, W);
   check('nor once the admin made the link', (await add('Hal', R)).error === 'name_taken' && await works(hal3.invite));
   check('nor for someone who has joined', (await add('Eve', R)).error === 'name_taken');
+  // The same questions are asked again in the moment the link is made: someone may have joined, or been removed, since the first time.
+  const late = (who, by) => runPhp(`try { (new InkLists\\Auth(InkLists\\Db::open(getenv('DB'))))->invite(getenv('WHO'), ['id' => getenv('BY'), 'is_admin' => false, 'can_invite' => true]); echo 'made'; } catch (InkLists\\HttpError $e) { echo $e->error; }`, { DB: s.db, WHO: who, BY: by });
+  const lou = await add('Lou', R); check('a link can be made until someone joins', late(lou.person.id, kid.person.id) === 'made');
+  await call(s, 'invite/accept', { invite: (await add('Lou', R)).person.invite, password: 'lou-password', kind: 'app', device: 'L1' });
+  check('not once they joined a moment ago', late(lou.person.id, kid.person.id) === 'name_taken');
+  await call(s, 'people/remove', { id: lou.person.id }, W);
+  check('nor by someone who was removed a moment ago', late(hal.person.id, lou.person.id) === 'admin_only');
   const jo = await add('Jo', W); await allow(jo.person.id, true);
   const J = (await call(s, 'invite/accept', { invite: jo.person.invite, password: 'jo-password', kind: 'app', device: 'J1' })).token;
   const spare = await add('Spare', J), joined = await add('Kim', J), K = (await call(s, 'invite/accept', { invite: joined.person.invite, password: 'kim-password', kind: 'app', device: 'K1' })).token;
