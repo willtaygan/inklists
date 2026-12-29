@@ -58,7 +58,15 @@ async function pump() {
     if (!document.hidden && signedIn()) timer = setTimeout(pump, failures ? Math.min(30000, 3000 * 2 ** (failures - 1)) : 3000);
   }
 }
-tabs?.addEventListener('message', async () => { await store.load(); signedIn() ? refresh() : go(); });
+/** Another tab changed something. If it signed in or out, this one has to draw another screen, but not over an open invite. */
+let drawnFor;
+const whose = () => signedIn() ? store.meta.since ?? '' : null;
+tabs?.addEventListener('message', async () => {
+  await store.load();
+  if (whose() === drawnFor || location.hash.startsWith('#invite=')) return refresh();
+  go();
+  pump();
+});
 addEventListener('online', pump);
 
 /** This phone was signed out: take the lists off it, but keep unsent edits for the same person.
@@ -201,6 +209,7 @@ function show(title, ...parts) {
 const back = (to = '#/', label = 'All lists') => h('button', { class: 'link', onclick: () => { location.hash = to; } }, label);
 
 function go() {
+  drawnFor = whose();
   if (dialog.open) dialog.close();
   toast.hidden = true;
   scrollTo(0, 0);
@@ -272,7 +281,7 @@ async function welcome(invite) {
   let name;
   try { ({ name } = await api('invite/check', { invite })); } catch (e) {
     return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
-      e.status === 0 ? h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again') : back('#/', 'Go to sign in'));
+      e.status === 410 ? back('#/', 'Go to sign in') : h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again'));
   }
   show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
     async ({ password, again }) => {
@@ -344,7 +353,7 @@ function listScreen(id) {
   bar.addEventListener('animationend', () => bar.classList.remove('news'));
   const note = h('p', { class: 'soft' }, 'This list is archived.');
   const only = h('div', { class: 'bar' }, h('p', { class: 'soft' }, 'Only you can see this list.'), h('button', { class: 'link', onclick: () => { location.hash = `#/sharing/${id}`; } }, 'Share'));
-  show(store.view().lists.get(id).name, h('div', { class: 'bar' }, back()),
+  show('List', h('div', { class: 'bar' }, back()),
     title, statusLine(), note, only, open, allDone,
     addRow('Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), completed,
     h('button', { class: 'open settings', onclick: () => listMenu(id) }, 'List settings'));
@@ -434,12 +443,12 @@ function listMenu(id) {
   const l = store.view().lists.get(id), archive = archived => edit([{ type: 'list', target: id, set: { archived } }]);
   menu(l.name,
     ['Rename list', 'Everyone who sees it gets the new name.', () => editBox('Rename list', l.name, 80, name => edit([{ type: 'list', target: id, set: { name } }]))],
-    ['Shared with', SHARED[l.shared ?? 'everyone'][0], () => { location.hash = `#/sharing/${id}`; }],
+    ['Shared with', SHARED[l.shared]?.[0] ?? 'See who can see this list.', () => { location.hash = `#/sharing/${id}`; }],
     ['Restore removed items', 'Items removed in the last 30 days.', () => { location.hash = `#/removed/${id}`; }],
     l.archived ? ['Bring back from archive', 'Puts it among your lists again.', async () => { await archive(false); say('Brought back from archive', () => archive(true)); }]
       : ['Archive list', 'Puts this list away. Nothing is deleted.', async () => { await archive(true); goAndSay('#/', `Archived ${l.name}`, () => archive(false)); }]);
 }
-/** Lists kept on this phone from before lists could be private have no `shared` yet: they are shared with everyone. */
+/** Lists kept on this phone from before lists could be private have no `shared` until the server sends them again. */
 const SHARED = { me: ['Just me', 'Nobody else sees this list.'], everyone: ['Everyone', 'Also people who join later.'], chosen: ['Chosen people', 'Only the people you choose.'] };
 /** Who sees a list. Asked and changed on the server, so it needs a connection. */
 async function sharingScreen(id) {
@@ -457,7 +466,7 @@ async function sharingScreen(id) {
   }
   if (location.hash !== here) return;
   if (!now.can_change) {
-    return rest.replaceChildren(h('p', { class: 'soft' }, `${now.maker} made this list${now.people.some(p => p.name === now.maker) ? ' and can change who sees it' : ''}.`),
+    return rest.replaceChildren(h('p', { class: 'soft' }, `${now.maker} made this list. You can’t change who sees it.`),
       h('ul', {}, now.people.map(p => h('li', {}, h('span', { class: 'words' }, p.name)))));
   }
   const pick = (type, value, checked, ...words) => h('label', { class: 'pick' }, h('input', { type, name: type === 'radio' ? 'with' : 'person', value, checked }), h('span', {}, ...words));

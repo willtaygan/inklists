@@ -80,7 +80,7 @@ final class Auth
             'SELECT i.token_hash, p.id, p.name, p.is_admin FROM invites i JOIN people p ON p.id = i.person_id
              WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ? AND p.active = 1',
             [hash('sha256', $token), Db::nowMs()])
-            ?? throw new HttpError(410, 'invite_expired', 'This invite was already used or has expired. Ask for a new one.');
+            ?? throw new HttpError(410, 'invite_expired', 'This invite was already used or has expired. If you already chose a password, sign in with it. Otherwise, ask for a new invite.');
     }
 
     /** Sets the password, signs out that person's other devices and signs this one in. */

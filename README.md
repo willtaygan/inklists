@@ -2,8 +2,8 @@
 
 Shared lists for a household, on your own server. Works in the browser on phones and computers, and offline.
 
-- Several lists; add, edit, complete, undo, clear, archive, and restore removed items for 30 days. Tap an item to complete it, or its pencil to edit it. Completed items move out of the way, and a
-  Show button brings them back into view.
+- Several lists; add, edit, complete, undo, clear, archive, and restore removed items for 30 days. Tap an item to complete
+  it, or its pencil to edit it. Completed items move out of the way, and a Show button brings them back into view.
 - Each list is shared with nobody, everyone, or the people its maker chose. New lists start private.
 - Everyone's changes show up within a few seconds while a list is open.
 - Edits made offline are sent later and merged item by item.
@@ -11,10 +11,11 @@ Shared lists for a household, on your own server. Works in the browser on phones
 - One small PHP and SQLite app: no build step, no outside services, no tracking.
 - A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, exists as a test version.
 
-**Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it. If the maker is removed, an admin who
-sees the list can change its sharing. Lists only the maker could see are then hidden, and come back if they are invited again under the same
-name, so give a different person a different name. Lists made before this was added stay shared with everyone. The app does not
-show an admin other people's private lists, but **whoever runs the server can read them** in the database and in every copy of it.
+**Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it.
+If the maker is removed, an admin who sees the list can change its sharing. Lists only the maker could see are then hidden, and
+come back if they are invited again under the same name, so give a different person a different name. Other people's lists have
+to be shared with them again. Lists made before this was added stay shared with everyone. The app does not show an admin other
+people's private lists, but **whoever runs the server can read them** in the database and in every copy of it.
 
 ## Install
 
@@ -40,21 +41,30 @@ is a link, or uses values from the environment, it leaves that file alone and sh
 | To | Run on the server |
 |---|---|
 | Upgrade | `sudo bash inklists/deploy/go-live.sh` from the new package |
-| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` |
+| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` (one release back) |
 | Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
 | Update its part of the Caddyfile, when an upgrade says so | `sudo bash /srv/inklists/current/deploy/caddy-site.sh update` |
 | Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |
 
 **If an upgrade was cut off** (power, a lost machine), run `go-live.sh` from the same package again. It finds the lists and finishes.
 
+**After going back to a release from before lists could be private,** new lists made there are visible to everyone.
+
 **Copies.** Each night the server keeps a full copy in `/var/lib/inklists/private` (14 nights) and one without passwords in
 `/var/lib/inklists/offsite`. Collect that second one somewhere else: give `go-live.sh` a login name as a third answer, and that
 login may read it. `tools/collect_copy.py` does the collecting on Windows.
 
-**Restore.** Move `lists.sqlite*` out of `/var/lib/inklists/data`, put the copy in that folder owned by `inklists`, then run
-`sudo inklists-admin restore /var/lib/inklists/data/THE-COPY.sqlite`. Everyone has to sign in again. A restored copy also
-brings back people you removed, passwords changed and who saw each list when it was made: check Settings, remove whoever should not be
-there, and send new invites. After restoring a copy without passwords, invite everyone.
+**Restore.** Move the lists aside, put the copy in their place, and open it:
+
+```sh
+sudo bash -c 'd=/root/lists-before-restore-$(date +%F-%H%M%S) && mkdir -m 700 "$d" && mv /var/lib/inklists/data/lists.sqlite* "$d"/'
+sudo install -o inklists -g inklists -m 600 THE-COPY.sqlite /var/lib/inklists/data/copy.sqlite
+sudo inklists-admin restore /var/lib/inklists/data/copy.sqlite
+```
+
+Everyone has to sign in again. A restored copy also brings back people you removed, passwords changed and who saw each list when
+it was made: check Settings, remove whoever should not be there, and send new invites. Everyone should check "Shared with" on
+their private lists. After restoring a copy without passwords, invite everyone.
 
 ## Good to know
 

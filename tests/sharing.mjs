@@ -140,7 +140,7 @@ try {
   await both4(mine, '11-shared-list-phone');
   await ok('it appears for the chosen person', () => go(his, /^Birthday/));
   await sharing(his);
-  await ok('who can read who sees it', () => his.getByText('Ann made this list and can change who sees it.').waitFor());
+  await ok('who can read who sees it', () => his.getByText('Ann made this list. You can’t change who sees it.').waitFor());
   check('and change nothing', await his.getByRole('radio').count() === 0 && await his.getByRole('button', { name: 'Save' }).count() === 0 && (await his.locator('#screen li').allInnerTexts()).join() === 'Ann,Ben');
   await both4(his, '12-sharing-read-only-laptop');
   await go(his, 'Back to list'); await his.getByRole('checkbox', { name: 'Cake' }).waitFor();

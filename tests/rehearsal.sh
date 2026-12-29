@@ -96,13 +96,25 @@ same '…and its copy holds the items' "$(field "['counts']['items']" < /var/lib
 same '…and the collecting login never sees one with passwords in it' "$(stat -c %a /var/lib/inklists/offsite/inklists-offsite.sqlite) $(ls /var/lib/inklists/offsite | wc -l) $(stat -c %a /var/lib/inklists/private/inklists-*.sqlite)" '640 2 600'
 t 'the nightly timer is on' systemctl is-active inklists-nightly.timer
 t 'the log rotation file is valid' logrotate -d /etc/logrotate.d/inklists
-no 'different answers are refused' 'different answers' bash "$go" other.home.test Alex
-c=$(h $cf); t 'running go-live again is safe, without answers' bash "$go"; same '…and changes nothing' "$(h $cf) $(count)" "$c 41"
+no 'different answers are refused' 'different answers' bash "$go" lists.home.test Alex
+c=$(h $cf); no 'another address is refused, with the way to move' 'caddy-site.sh remove' bash "$go" other.home.test Alex; same '…and nothing changed' "$(h $cf) $(grep -c lists.home.test /etc/inklists.conf)" "$c 1"
+more=$(sed -n 's/lists\.home/other.home/p' /etc/hosts); echo "$more" >> /etc/hosts
+code_at() { curl -s -o /dev/null -w '%{http_code}' "https://$1/"; }
+t 'moving: the old address is taken out' bash "$w/real/deploy/caddy-site.sh" remove; rm -f /etc/inklists.conf
+t '…and it goes live at the new one' bash "$go" other.home.test Alex keeper; same '…only there' "$(code_at other.home.test) $(grep -c '^lists.home.test {' $cf)" '200 0'
+rm -f /etc/inklists.conf; no 'with the answers deleted too early it still says how' 'set up at other.home.test' bash "$go" "${answers[@]}"
+t '…and the old address can still be taken out' bash "$w/real/deploy/caddy-site.sh" remove
+t 'moving back' bash "$go" "${answers[@]}"; same '…leaves the file as it was, and the lists' "$(h $cf) $(count)" "$c 41"
+t 'running go-live again is safe, without answers' bash "$go"; same '…and changes nothing' "$(h $cf) $(count)" "$c 41"
 
 one=$(readlink /srv/inklists/current)
 unpack code; seal code "$(fake a)"
 t 'a small upgrade' bash "$w/code/deploy/install.sh"; same '…is live with everything kept' "$(basename "$(readlink /srv/inklists/current)") $(count)" 'aaaaaaaaaaaa 41'
 t 'rolling it back' bash /srv/inklists/current/deploy/rollback.sh; same '…returns to the first release' "$(readlink /srv/inklists/current) $(count)" "$one 41"
+no 'rolling back twice does not go forward' 'no earlier release' bash /srv/inklists/current/deploy/rollback.sh; same '…and changes nothing' "$(readlink /srv/inklists/current) $(count)" "$one 41"
+printf '[neighbour]\nlisten = /run/php/neighbour.sock\n' > /etc/php/8.3/fpm/pool.d/neighbour.conf
+no 'a broken PHP file of another site is named' 'pool neighbour' bash "$w/code/deploy/install.sh"; same '…and the upgrade is undone' "$(grep -c 'previous state is back' /tmp/o) $(readlink /srv/inklists/current) $(count)" "1 $one 41"
+rm /etc/php/8.3/fpm/pool.d/neighbour.conf
 unpack broken; printf '<?php syntax error' > "$w/broken/public/index.php"; seal broken "$(fake b)"
 no 'a release that does not answer is backed out' 'previous state is back' bash "$w/broken/deploy/install.sh"; same '…with the site still working' "$(readlink /srv/inklists/current) $(count)" "$one 41"
 unpack badsql; echo 'CREATE TABLE nonsense (' > "$w/badsql/migrations/002_bad.sql"; seal badsql "$(fake c)"
@@ -217,10 +229,14 @@ echo "load: $(cat "$w/load"); PHP memory $(ps -C php-fpm8.3 -o rss= | awk '{s+=$
 
 # The database is lost: rebuild from the off-server copy.
 systemctl start inklists-nightly
-install -o inklists -g inklists -m 600 /var/lib/inklists/offsite/inklists-offsite.sqlite /var/lib/inklists/data/copy.sqlite
-mkdir "$w/lost"; mv $db* "$w/lost/"
+# With the very commands the README gives.
+sudo() { "$@"; }
+sed 's/\r$//' "$(dirname "$0")/../README.md" | grep -E '^ *sudo .*(lists-before-restore|copy\.sqlite)' | sed 's|THE-COPY\.sqlite|/var/lib/inklists/offsite/inklists-offsite.sqlite|' > "$w/restore"
+same 'the README has the three restore commands' "$(wc -l < "$w/restore")" 3
+t 'the lists are moved aside' eval "$(sed -n 1p "$w/restore")"; same '…all their files' "$(ls $D | grep -c '^lists.sqlite') $(ls /root/lists-before-restore-*/lists.sqlite | wc -l)" '0 1'
 same 'with no database it says unavailable' "$(post sync '{}' "$T" | field "['error']")" unavailable
-t 'restoring the copy' inklists-admin restore /var/lib/inklists/data/copy.sqlite
+t 'the copy is put in place' eval "$(sed -n 2p "$w/restore")"
+t 'restoring the copy' eval "$(sed -n 3p "$w/restore")"
 inv=$(inklists-admin invite Alex); inv=${inv##*=}
 T=$(post invite/accept "{\"invite\":\"$inv\",\"password\":\"rehearsal-new\",\"kind\":\"app\",\"device\":\"app\"}" | field "['token']"); same 'a new invite opens the restored lists' "$(count)" "$N"
 # Requests that had just opened the lists when an upgrade moved them get an error, and are sent again.

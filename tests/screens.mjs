@@ -1,5 +1,5 @@
 // The real screens in Safari's engine at iPhone size: two family members' phones side by side.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, renameSync } from 'node:fs';
 import { webkit, devices } from 'playwright';
 import { startServer, admin, inviteOf, check, finish, root, runPhp, shareNew } from './lib.mjs';
 
@@ -358,8 +358,33 @@ try {
   check('the phone database forgets bases after a restore and keeps refused edits until seen',
     JSON.stringify(kept) === JSON.stringify({ same: [5, 5], restored: [0], late: 0, fine: 5, refused: ['b'], same2: 1, end: 0 }), kept);
 
+  // Two tabs of one browser: signing in, or keeping the old sign-in, in one of them wakes the other.
+  const tab1 = await phone(inviteOf(admin(s.db, 'add-person', 'Max'))); await join(tab1, 'Max');
+  const secret = 'Max secret list', press = (p, name) => p.getByRole('button', { name }).click();
+  await tab1.getByLabel('New list').fill(secret); await tab1.getByLabel('New list').press('Enter'); await tab1.getByRole('heading', { name: secret }).waitFor();
+  check('the browser’s own history does not name the list', !(await tab1.title()).includes(secret), await tab1.title());
+  await tab1.goto('/#/settings'); await press(tab1, 'Sign out of this device'); await tab1.getByLabel('Your name').waitFor();
+  const tab2 = await tab1.context().newPage(); tab2.setDefaultTimeout(9000); await tab2.goto('/'); await tab2.getByLabel('Your name').fill('Half typ');
+  await tab1.getByLabel('Your name').fill('Max'); await tab1.getByLabel('Password', { exact: true }).fill('wrong password'); await press(tab1, 'Sign in'); await tab1.locator('.error:not(:empty)').waitFor();
+  check('a failed sign-in in one tab leaves what is typed in the other', await tab2.getByLabel('Your name').inputValue() === 'Half typ');
+  await tab1.getByLabel('Password', { exact: true }).fill('Max-password'); await press(tab1, 'Sign in');
+  await ok('signing in on one tab opens the lists on the other', () => tab2.getByRole('button', { name: new RegExp(secret) }).waitFor());
+  const used = inviteOf(admin(s.db, 'add-person', 'Nia')), choose2 = async (p, invite) => { await p.goto('/#/'); await p.getByRole('heading', { name: 'Lists' }).waitFor(); await p.goto(`/#invite=${invite}`); await p.getByLabel(/^New password/).fill('Nia-password'); await p.getByLabel('The same password again').fill('Nia-password'); };
+  await choose2(tab1, used); admin(s.db, 'invite', 'Nia'); await press(tab1, 'Save and open my lists'); // a newer link replaced this one
+  await ok('a used invite says what to do', () => tab1.getByText('If you already chose a password, sign in with it.').waitFor());
+  await tab2.waitForTimeout(500);
+  await ok('and the other tab still shows the lists', () => tab2.getByRole('button', { name: new RegExp(secret) }).waitFor());
+  await tab1.goto('/#/'); await tab1.goto(`/#invite=${used}`);
+  await ok('opening a used invite offers signing in', async () => { await tab1.getByText('If you already chose a password').waitFor(); await tab1.getByRole('button', { name: 'Go to sign in' }).waitFor(); });
+
   check('no script errors', errors.length === 0, errors);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
+  const good = inviteOf(admin(s.db, 'add-person', 'Ola')); renameSync(s.db, `${s.db}.away`);
+  await tab1.goto('/#/'); await tab1.goto(`/#invite=${good}`);
+  await ok('a good invite while the server is unavailable can be tried again', async () => {
+    try { await tab1.getByRole('button', { name: 'Try again' }).waitFor(); } finally { renameSync(`${s.db}.away`, s.db); }
+    await press(tab1, 'Try again'); await tab1.getByRole('heading', { name: 'Hello, Ola' }).waitFor();
+  });
 } catch (e) { check('the walk-through finished', false, String(e).slice(0, 900) + '\n' + String(e.stack).match(/screens\.mjs:\d+/)); console.log(errors); }
 finally { await browser.close(); await s.stop(); }
 finish('screens');

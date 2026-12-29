@@ -13,6 +13,14 @@ if [[ $# -gt 0 || ! -e $conf ]]; then
     [[ $# == 2 || $# == 3 ]] || fail 'usage: go-live.sh ADDRESS NAME [COPY_USER]'
     [[ $1 =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$ ]] || fail 'the address must look like lists.example.com (no https://).'
     [[ -z ${3:-} ]] || id -- "$3" >/dev/null 2>&1 || fail "there is no login called $3 on this server."
+fi
+host=${1:-$(sed -n 's/^host=//p' $conf)}
+there=$(sed -n '/^# >>> inklists/,/^# <<< inklists/s/^\([^[:space:]#]\{1,\}\) {$/\1/p' /etc/caddy/Caddyfile | head -1)
+[[ -z $there || $there == "$host" ]] || fail "InkLists is set up at $there. To move it to $host, do this in order. Nothing was changed yet.
+  1. sudo bash $here/caddy-site.sh remove
+  2. sudo rm -f $conf
+  3. Run go-live.sh again with all your answers. Everyone then signs in at the new address."
+if (( $# )); then
     want=$(printf 'host=%s\ncopy_user=%s' "$1" "${3:-}")
     if [[ ! -e $conf ]]; then
         (umask 022; printf '%s\n' "$want" > $conf)
@@ -26,7 +34,6 @@ bash "$here/install.sh"
 if ! has_block; then
     bash "$here/caddy-site.sh" add
 else
-    host=$(sed -n 's/^host=//p' $conf)
     page=$(curl -sk --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host/") || true
     if [[ $page != *'<title>InkLists'* ]]; then
         echo "WARNING: $host is in the Caddyfile, but InkLists does not answer there. If the file was just changed, load it with:  sudo systemctl reload caddy   Then check your other sites too."

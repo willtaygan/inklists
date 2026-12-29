@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Goes back to the release before the last upgrade:  sudo bash /srv/inklists/current/deploy/rollback.sh
-# Refuses if that release cannot open today's database, so no edits are ever thrown away.
+# Refuses if that release cannot open today's database, so no edits are ever thrown away. Goes back one release only:
+# to go forward again, run go-live.sh from the newer package.
 set -euo pipefail
 fail() { echo "rollback: $*" >&2; exit 1; }
 (( EUID == 0 )) || fail 'run with sudo.'
@@ -13,5 +14,5 @@ now=$(readlink /srv/inklists/current); to=$(cat /srv/inklists/previous 2>/dev/nu
 python3 -I "$to/deploy/fpm-check.py" "$to/public" || fail 'the earlier release does not answer; nothing was changed.'
 trap '' HUP INT TERM
 ln -sfnT "$to" /srv/inklists/current
-echo "$now" > /srv/inklists/previous
+rm -f /srv/inklists/previous
 echo "Now running $(basename "$to")."
