@@ -7,7 +7,8 @@ set -euo pipefail
 systemctl disable -q --now inklists-nightly.timer || true
 rm -f /etc/systemd/system/inklists-nightly.{service,timer} /etc/logrotate.d/inklists /etc/php/8.3/fpm/pool.d/inklists.conf /usr/local/sbin/inklists-admin /etc/inklists.conf
 systemctl daemon-reload
-if php-fpm8.3 -t 2>/dev/null; then systemctl reload php8.3-fpm
+if compgen -G '/etc/php/8.3/fpm/pool.d/*.conf' >/dev/null; then
+    php-fpm8.3 -t && systemctl reload php8.3-fpm || echo 'uninstall: PHP was not reloaded, because of the problem above. Your other PHP sites still run as they were.' >&2
 else echo 'PHP has no other site to run, so it was left as it is. If nothing else needs it:  sudo systemctl disable --now php8.3-fpm'; fi
 find /srv/inklists -delete
 echo 'InkLists is removed. The lists and copies are still in /var/lib/inklists.'

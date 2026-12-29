@@ -23,9 +23,23 @@ fi
 has_block() { grep -q '^# >>> inklists' /etc/caddy/Caddyfile; }
 has_block || bash "$here/caddy-site.sh" check
 bash "$here/install.sh"
-if has_block; then echo 'The website address is already set up.'; else bash "$here/caddy-site.sh" add; fi
+if ! has_block; then
+    bash "$here/caddy-site.sh" add
+else
+    host=$(sed -n 's/^host=//p' $conf)
+    page=$(curl -sk --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host/") || true
+    if [[ $page != *'<title>InkLists'* ]]; then
+        echo "WARNING: $host is in the Caddyfile, but InkLists does not answer there. If the file was just changed, load it with:  sudo systemctl reload caddy   Then check your other sites too."
+    elif sed -n '/^# >>> inklists/,/^# <<< inklists/p' /etc/caddy/Caddyfile | cmp -s - <(sed "s/SITE_HOST/$host/" "$here/caddy-block.txt"); then
+        echo 'The website address is already set up.'
+    else
+        echo 'The website address is set up, but its block in the Caddyfile is not the one that comes with this release. Unless you changed it on purpose, update it with:  sudo bash /srv/inklists/current/deploy/caddy-site.sh update'
+    fi
+fi
 if [[ $(inklists-admin people) == '[]' ]]; then
     [[ $# -ge 2 ]] || fail 'nobody can sign in yet. Run:  sudo inklists-admin add-person NAME --admin'
     echo; echo 'Your invite link. It works once, for 7 days:'
     inklists-admin add-person "$2" --admin
+elif [[ $(inklists-admin people) != *'"joined":1'* ]]; then
+    echo 'Nobody has signed in yet. For a new invite link:  sudo inklists-admin invite NAME'
 fi

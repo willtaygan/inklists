@@ -15,6 +15,9 @@ SITE_HOST {
 	php_fastcgi unix//run/php/inklists.sock {
 		try_files index.php
 		resolve_root_symlink
+		# Wait for an ordinary request to arrive first, so phones on a bad signal cannot keep PHP busy. Not more than
+		# this: Caddy keeps it in memory for every sender, and the other sites need that memory too.
+		request_buffers 128KB
 		env REQUEST_URI {http.request.orig_uri}
 	}
 	encode gzip

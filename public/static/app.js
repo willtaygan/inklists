@@ -1,4 +1,4 @@
-import { Store, IdbStorage, newId } from '/core.js';
+import { Store, IdbStorage, newId, tidy } from '/core.js';
 
 const $ = id => document.getElementById(id);
 const screen = $('screen'), toast = $('toast'), dialog = $('dialog');
@@ -40,17 +40,17 @@ async function pump() {
   if (!signedIn()) return;
   clearTimeout(timer);
   running = true;
+  const { since } = store.meta;
   try {
     do {
       again = false;
       const before = store.meta.cursor;
-      const seen = await alone(() => store.sync());
-      for (const id of seen) news.add(id);
+      await alone(() => store.sync());
       if (store.meta.cursor !== before) tabs?.postMessage('changed');
     } while (again);
     failures = 0; problem = '';
   } catch (e) {
-    if (e.status === 401) await signedOut();
+    if (e.status === 401) await signedOut(since);
     else { failures++; problem = e.status === 0 ? 'Offline' : 'InkLists is not answering'; }
   } finally {
     running = false;
@@ -61,16 +61,64 @@ async function pump() {
 tabs?.addEventListener('message', async () => { await store.load(); signedIn() ? refresh() : go(); });
 addEventListener('online', pump);
 
-/** This phone was signed out: take the lists off it, but keep unsent edits for the same person. */
-async function signedOut() {
-  await alone(() => storage.wipe({ me: store.meta.me, signed_out: true }, true));
+/** This phone was signed out: take the lists off it, but keep unsent edits for the same person.
+ *  @param since the sign-in that was refused: a late refusal must not end a newer one. */
+async function signedOut(since) {
+  const over = await alone(async () => {
+    await store.load();
+    if (store.meta.since !== since) return false;
+    await storage.wipe({ me: store.meta.me, signed_out: true }, true);
+    return true;
+  });
   await store.load();
+  if (!over) return;
   tabs?.postMessage('changed');
   go();
 }
-async function enter(person) {
-  await alone(() => storage.wipe({ me: person }, store.meta.me?.id === person.id));
+/** Edits that signing out, or in as someone else, would drop: not sent yet, or refused and not read yet. */
+const unsaved = () => store.waiting.length + store.lost().length;
+/** Ask before dropping them, and again if another window added more meanwhile. */
+async function mayDrop(question) {
+  for (let agreed = 0; ;) {
+    await store.load();
+    const n = unsaved();
+    if (n <= agreed) return true;
+    if (!confirm(question(n))) return false;
+    agreed = n;
+  }
+}
+/** @param request signs in. No window syncs from before it until the lists here are the new person's, or one person's edits
+ *  would go out under the other's cookie. The phone counts as signed out meanwhile, in case the app is closed halfway. */
+async function enter(request) {
+  let kept;
+  try {
+    kept = await alone(async () => {
+      await store.load();
+      const before = store.meta, was = before.me;
+      if (signedIn()) { await storage.setMeta({ ...before, signed_out: true }); tabs?.postMessage('changed'); }
+      let person;
+      try { ({ person } = await request()); } catch (e) {
+        if (e.status) await storage.setMeta(before); // no answer at all: nobody knows whose the cookie is now
+        throw e;
+      }
+      const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
+      const stop = was && !same && !await mayDrop(n => `${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`);
+      await storage.wipe(stop ? { me: was, signed_out: true } : { me: person, since: newId() }, stop || same);
+      return stop ? was : null;
+    });
+  } catch (e) {
+    await store.load();
+    tabs?.postMessage('changed');
+    pump();
+    throw e;
+  }
   await store.load();
+  tabs?.postMessage('changed');
+  if (kept) {
+    await api('logout').catch(() => {}); // before the page can be used again: a late answer would end the next sign-in
+    history.replaceState(null, '', '/#/');
+    return go();
+  }
   navigator.storage?.persist?.();
   history.replaceState(null, '', '/#/');
   go();
@@ -101,7 +149,25 @@ async function editWithUndo(message, changes, back) {
 
 // ---- Screens ----
 let refresh = () => {}, news = new Set();
-const settling = new Set(); // just ticked here: stays put long enough to see the line drawn
+store.onchange = ids => { for (const id of ids) news.add(id); paintLost(); refresh(); };
+/** What the server could not keep, on every screen until the person has read it: this phone may hold the only copy. */
+let painted = '[]';
+function paintLost() {
+  const box = $('lost'), all = signedIn() ? store.lost() : [], now = JSON.stringify(all);
+  if (now === painted) return; // nothing under a finger is replaced
+  painted = now;
+  box.hidden = !all.length;
+  box.replaceChildren(...(all.length ? [h('h2', {}, 'Not saved'),
+    h('p', {}, 'InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.'),
+    h('ul', {}, all.map(({ type, set, about }) => {
+      const name = set.text ?? set.name ?? about.text ?? (type === 'list' ? 'A list' : 'An item');
+      const what = [set.done && 'completed', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
+      return h('li', {}, h('span', {}, `${name}${type === 'item' && about.list ? ` (${about.list})` : ''}${what}`));
+    })),
+    h('button', { class: 'main', onclick: () => store.forgetLost().then(() => tabs?.postMessage('changed')) }, 'OK')] : []));
+}
+const settling = new Set(); // just completed here: stays put long enough to see the line, and until the tapping stops
+let settle;
 const statusLine = () => h('div', { id: 'status', role: 'status', hidden: true });
 function paintStatus() {
   const n = store.waiting.length, s = $('status');
@@ -125,7 +191,7 @@ function patch(ul, rows, make, update) {
 const byAge = (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1);
 function show(title, ...parts) {
   document.title = title ? `${title} – InkLists` : 'InkLists';
-  screen.replaceChildren(...parts);
+  screen.replaceChildren(...parts.filter(p => p));
 }
 const back = (to = '#/', label = 'All lists') => h('button', { class: 'link', onclick: () => { location.hash = to; } }, label);
 
@@ -146,21 +212,52 @@ function go() {
 }
 addEventListener('hashchange', go);
 
+/** The eye: open when the password can be shown, crossed out while it shows. */
+function eyeIcon() {
+  const make = (tag, props) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) e.setAttribute(k, props[k]); return e; };
+  const svg = make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  svg.append(make('path', { d: 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z' }), make('circle', { cx: 12, cy: 12, r: 3 }), make('path', { class: 'slash', d: 'M4 20 20 4' }));
+  return svg;
+}
+/** A password box with an eye to see what was typed. Sending the form or leaving the app hides it again. */
+function passwordBox(label, props) {
+  const id = `box-${props.name}`;
+  const input = h('input', { id, type: 'password', required: true, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', ...props });
+  const eye = h('button', { type: 'button', class: 'eye', 'aria-describedby': `${id}-label`, onpointerdown: e => e.preventDefault() }, eyeIcon()); // keeps the keyboard up
+  const set = shown => { input.type = shown ? 'text' : 'password'; eye.setAttribute('aria-label', shown ? 'Hide password' : 'Show password'); };
+  eye.addEventListener('click', () => set(input.type === 'password'));
+  input.addEventListener('hide', () => set(false));
+  set(false);
+  return h('div', { class: 'field' }, h('label', { for: id, id: `${id}-label` }, label), h('div', { class: 'pass' }, input, eye));
+}
+const hidePasswords = () => { for (const i of document.querySelectorAll('.pass input')) i.dispatchEvent(new Event('hide')); };
+addEventListener('pagehide', hidePasswords);
+
 function form(onsubmit, button, ...fields) {
   const error = h('p', { class: 'error', role: 'alert' }), submit = h('button', { class: 'main', type: 'submit' }, button);
   return h('form', { onsubmit: async e => {
     e.preventDefault();
     submit.disabled = true; error.textContent = '';
+    hidePasswords();
     try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { error.textContent = x.message; }
     submit.disabled = false;
   } }, ...fields, error, submit);
 }
 function signIn() {
-  show('', h('h1', {}, 'InkLists'), form(
-    async ({ name, password }) => enter((await api('login', { name, password, device: deviceName() })).person), 'Sign in',
-    h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', required: true })),
-    h('label', {}, 'Password', h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true }))),
+  const n = unsaved(), me = store.meta.me;
+  show('', h('h1', {}, 'InkLists'), me && n ? h('p', {}, `${n} ${n === 1 ? 'change' : 'changes'} by ${me.name} ${n === 1 ? 'is' : 'are'} not saved yet. Sign in as ${me.name} to keep ${n === 1 ? 'it' : 'them'}.`) : null, form(
+    async ({ name, password }) => enter(() => api('login', { name, password, device: deviceName() })), 'Sign in',
+    h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
+    passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
   h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
+}
+/** Use the invite. If it was used up by a try whose answer got lost, the password was saved then: sign in with it. */
+async function accept(invite, name, password) {
+  const device = deviceName();
+  try { return await api('invite/accept', { invite, password, device }); } catch (e) {
+    if (e.status !== 410) throw e;
+    return api('login', { name, password, device }).catch(x => { throw x.status === 401 ? e : x; });
+  }
 }
 async function welcome(invite) {
   show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your invite…'));
@@ -169,17 +266,21 @@ async function welcome(invite) {
     return show('', h('h1', {}, 'InkLists'), h('p', { class: 'error' }, e.message),
       e.status === 0 ? h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again') : back('#/', 'Go to sign in'));
   }
-  show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. You will use it with your name to sign in.'), form(
-    async ({ password }) => enter((await api('invite/accept', { invite, password, device: deviceName() })).person), 'Save and open my lists',
+  show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
+    async ({ password, again }) => {
+      if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
+      await enter(() => accept(invite, name, password));
+    }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
-    h('label', {}, 'New password, at least 8 characters', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 8, required: true }))));
+    passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
+    passwordBox('The same password again', { name: 'again', autocomplete: 'new-password' })));
 }
 
 function addRow(label, placeholder, add) {
   const input = h('input', { 'aria-label': label, placeholder, maxlength: 500, enterkeyhint: 'done', autocomplete: 'off', autocapitalize: 'sentences' });
   return h('form', { class: 'add', onsubmit: async e => {
     e.preventDefault();
-    const text = input.value.trim();
+    const text = tidy(input.value);
     if (!text) return;
     input.value = '';
     try { await add(text); } catch { input.value = text; }
@@ -221,17 +322,22 @@ function listScreen(id) {
     refresh = () => { paintStatus(); if (store.view().lists.has(id)) go(); };
     return paintStatus();
   }
-  const title = h('h1'), open = h('ul', { 'aria-label': 'To get' }), done = h('ul', { 'aria-label': 'Ticked' });
+  const title = h('h1'), open = h('ul', { 'aria-label': 'To get' }), done = h('ul', { 'aria-label': 'Completed' });
   const mine = () => [...store.view().items.values()].filter(i => i.list === id && !i.deleted).sort(byAge);
   const clear = h('button', { class: 'link', onclick: () => {
-    const ticked = mine().filter(i => i.done);
-    editWithUndo(`Cleared ${ticked.length} ${ticked.length === 1 ? 'item' : 'items'}`, ticked.map(i => ({ type: 'item', target: i.id, set: { deleted: true }, only_if_done: true })), { deleted: false });
-  } }, 'Clear ticked');
-  const ticked = h('section', {}, h('div', { class: 'bar' }, h('h2', {}, 'Ticked'), clear), done);
+    const all = mine().filter(i => i.done);
+    editWithUndo(`Cleared ${all.length} ${all.length === 1 ? 'item' : 'items'}`, all.map(i => ({ type: 'item', target: i.id, set: { deleted: true }, only_if_done: true })), { deleted: false });
+  } }, 'Clear completed');
+  // Each device remembers whether the completed items are shown.
+  const shown = () => localStorage.getItem('show-completed') === '1';
+  const count = h('h2'), box = h('div', { id: 'completed' }, done, clear), allDone = h('p', { class: 'soft' }, 'Everything here is completed.');
+  const flip = h('button', { class: 'link', 'aria-controls': 'completed', onclick: () => { localStorage.setItem('show-completed', shown() ? '0' : '1'); refresh(); } });
+  const bar = h('div', { class: 'bar' }, count, flip), completed = h('section', {}, bar, box);
+  bar.addEventListener('animationend', () => bar.classList.remove('news'));
   const note = h('p', { class: 'soft' }, 'This list is archived.');
   show(store.view().lists.get(id).name, h('div', { class: 'bar' }, back(), h('button', { class: 'link', onclick: () => listMenu(id) }, 'List options')),
-    title, statusLine(), note, open,
-    addRow('Add an item', 'Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), ticked);
+    title, statusLine(), note, open, allDone,
+    addRow('Add an item', 'Add an item', text => edit([{ type: 'item', target: newId(), create: true, list: id, set: { text } }])), completed);
 
   const make = i => {
     const li = h('li', {}, h('button', { class: 'tick', role: 'checkbox', onclick: () => toggle(i.id) }), h('button', { class: 'words', onclick: () => editItem(i.id) }, h('span')));
@@ -251,8 +357,26 @@ function listScreen(id) {
     if (!i) return;
     if (i.done) return edit([{ type: 'item', target: itemId, set: { done: false } }]);
     settling.add(itemId);
-    setTimeout(() => { settling.delete(itemId); refresh(); }, 700);
-    return editWithUndo('Ticked', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
+    clearTimeout(settle);
+    settle = setTimeout(() => { settling.clear(); refresh(); }, 700);
+    return editWithUndo('Completed', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
+  }
+  // When items leave, the ones below move up. A tap in that instant was meant for what was there before, so it does nothing.
+  let moved = 0, from = 0;
+  open.addEventListener('click', e => {
+    if (e.detail && performance.now() - moved < 300 && [...open.children].indexOf(e.target.closest('li')) >= from) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+  /** Draw the items. If the one with the focus moves away, the next one gets it, so a keyboard can go on from there. */
+  function draw(staying, leaving) {
+    const li = document.activeElement?.closest('#screen li'), ul = li?.parentElement, ids = ul ? [...ul.children].map(x => x.dataset.id) : [];
+    const keep = new Set(staying.map(i => i.id)), first = [...open.children].findIndex(x => !keep.has(x.dataset.id));
+    if (first >= 0) { moved = performance.now(); from = first; }
+    patch(open, staying, make, update);
+    patch(done, leaving, make, update);
+    if (!li || li.isConnected) return;
+    const at = ids.indexOf(li.dataset.id), left = new Map([...ul.children].map(x => [x.dataset.id, x]));
+    const next = [...ids.slice(at + 1), ...ids.slice(0, at).reverse()].find(x => left.has(x));
+    return () => (next ? left.get(next).firstChild : completed.hidden ? open.firstChild?.firstChild : flip)?.focus({ preventScroll: true });
   }
   refresh = () => {
     paintStatus();
@@ -260,9 +384,15 @@ function listScreen(id) {
     if (!l) return go();
     title.textContent = l.name; note.hidden = !l.archived;
     const items = mine(), staying = i => !i.done || settling.has(i.id);
-    patch(open, items.filter(staying), make, update);
-    patch(done, items.filter(i => !staying(i)), make, update);
-    ticked.hidden = items.every(staying);
+    const leaving = items.filter(i => !staying(i)), show = shown();
+    if (!show && leaving.some(i => news.has(i.id))) bar.classList.add('news'); // someone else completed it, out of sight
+    const focus = draw(items.filter(staying), leaving);
+    count.textContent = `Completed (${leaving.length})`;
+    flip.textContent = show ? 'Hide' : 'Show';
+    flip.setAttribute('aria-label', `${flip.textContent} completed`); flip.setAttribute('aria-expanded', show);
+    completed.hidden = !leaving.length; box.hidden = !show;
+    allDone.hidden = show || !leaving.length || leaving.length < items.length;
+    focus?.();
   };
   refresh();
 }
@@ -273,7 +403,7 @@ dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
 function editBox(heading, value, max, save, ...others) {
   const box = h('textarea', { name: 'text', rows: 2, maxlength: max, 'aria-label': heading, enterkeyhint: 'done' });
   box.value = value;
-  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = box.value.trim(); close(); if (t && t !== value) save(t); } }, box,
+  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = tidy(box.value); close(); if (t && t !== value) save(t); } }, box,
     h('div', { class: 'bar' }, h('button', { class: 'main', type: 'submit' }, 'Save'), h('button', { type: 'button', class: 'link', onclick: close }, 'Cancel'), ...others));
   box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f.requestSubmit(); } });
   ask(h('h2', {}, heading), f);
@@ -307,12 +437,19 @@ function removedScreen(id) {
 
 async function settingsScreen() {
   const me = store.meta.me, error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
-  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut() : (error.textContent = e.message); } };
+  const { since } = store.meta;
+  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut(since) : (error.textContent = e.message); } };
   const leave = act(async () => {
     await pump();
-    if (store.waiting.length && !confirm(`${store.waiting.length} of your changes have not been sent. Sign out and lose them?`)) return;
-    await api('logout');
-    await alone(() => storage.wipe({}, false)); await store.load(); tabs?.postMessage('changed');
+    if (!signedIn()) return;
+    const left = await alone(async () => {
+      if (!await mayDrop(n => `${n} of your changes ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign out and lose ${n === 1 ? 'it' : 'them'}?`)) return false;
+      await api('logout');
+      await storage.wipe({}, false);
+      return true;
+    });
+    if (!left) return;
+    await store.load(); tabs?.postMessage('changed');
     location.hash = '#/'; go();
   });
   show('Settings', back(), h('h1', {}, 'Settings'), h('p', {}, `Signed in as ${me.name}.`), h('button', { class: 'link', onclick: leave }, 'Sign out of this device'), error, rest);
@@ -345,8 +482,9 @@ async function settingsScreen() {
 // ---- Start ----
 let newer = false;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return clearTimeout(timer);
-  if (newer && !dialog.open) return location.reload(); // an updated app arrived while this was out of sight
+  if (document.hidden) { hidePasswords(); return clearTimeout(timer); }
+  const typed = [...document.querySelectorAll('input')].some(i => i.value && !i.readOnly);
+  if (newer && !dialog.open && !typed) return location.reload(); // an updated app arrived while this was out of sight
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
   pump();
 });

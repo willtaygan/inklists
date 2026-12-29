@@ -20,9 +20,12 @@ final class Auth
 
     public function __construct(private readonly PDO $pdo) {}
 
-    private static function nameKey(string $name): string
+    /** Finds a person by nameKey. Older releases saved the curly apostrophe that phones type. */
+    public const BY_NAME = "replace(name_key, '’', '''') = ?";
+
+    public static function nameKey(string $name): string
     {
-        return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', $name)));
+        return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', str_replace('’', "'", $name))));
     }
 
     public function addPerson(string $name, bool $admin = false): array
@@ -31,7 +34,7 @@ final class Auth
         if ($name === '' || mb_strlen($name) > 40 || preg_match('/\p{C}/u', $name)) {
             throw new HttpError(422, 'bad_name', 'Use a name of 1 to 40 characters.');
         }
-        if (Db::row($this->pdo, 'SELECT 1 FROM people WHERE name_key = ?', [self::nameKey($name)])) {
+        if (Db::row($this->pdo, 'SELECT 1 FROM people WHERE ' . self::BY_NAME, [self::nameKey($name)])) {
             throw new HttpError(409, 'name_taken', 'Someone already has that name.');
         }
         $id = Db::id('p');
@@ -74,7 +77,7 @@ final class Auth
     {
         $this->openInvite($token);
         if (mb_strlen($password) < 8 || strlen($password) > 200) {
-            throw new HttpError(422, 'bad_password', 'Use a password of at least 8 characters.');
+            throw new HttpError(422, 'bad_password', strlen($password) > 200 ? 'That password is too long.' : 'Use a password of at least 8 characters.');
         }
         $hash = password_hash($password, PASSWORD_ARGON2ID, self::COST);
         return Db::write($this->pdo, function () use ($token, $hash, $kind, $label): array {
@@ -92,7 +95,11 @@ final class Auth
         $key = self::nameKey($name);
         // One home has a whole /64 of IPv6 addresses, so those count as one.
         $ip = (string)@inet_pton($address);
-        $address = strlen($ip) === 16 ? bin2hex(substr($ip, 0, 8)) : $address;
+        if (str_starts_with($ip, str_repeat("\0", 10) . "\xff\xff")) {
+            $address = (string)inet_ntop(substr($ip, 12)); // an IPv4 address in IPv6 form
+        } elseif (strlen($ip) === 16) {
+            $address = bin2hex(substr($ip, 0, 8));
+        }
         // The attempt is counted before the password is checked, so parallel guesses cannot slip past.
         Db::write($this->pdo, function () use ($key, $address): void {
             $now = Db::nowMs();
@@ -105,8 +112,8 @@ final class Auth
                 Db::run($this->pdo, 'INSERT INTO login_attempts(key, at) VALUES (?,?)', [$k, $now]);
             }
         });
-        $person = Db::row($this->pdo, 'SELECT * FROM people WHERE name_key = ? AND active = 1', [$key]);
-        $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match.');
+        $person = Db::row($this->pdo, 'SELECT * FROM people WHERE ' . self::BY_NAME . ' AND active = 1', [$key]);
+        $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match. Check how you typed both.');
         if (($person['password_hash'] ?? null) === null || strlen($password) > 200) {
             password_hash('x', PASSWORD_ARGON2ID, self::COST); // same wait as a real check, so names cannot be probed
             throw $wrong;

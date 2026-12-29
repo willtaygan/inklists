@@ -20,6 +20,8 @@ final class Snapshot
                 unlink($old);
             }
         }
+        touch($part); // the login that collects the stripped copy must not be able to read it before it is stripped
+        chmod($part, 0600);
         $from = new \SQLite3($source, SQLITE3_OPEN_READWRITE);
         $to = new \SQLite3($part);
         $from->enableExceptions(true);
@@ -44,6 +46,9 @@ final class Snapshot
         if (!$ok) {
             unlink($part);
             throw new \RuntimeException('The copy failed its integrity check; the previous copy was kept');
+        }
+        if ($strip) {
+            chmod($part, 0640);
         }
         rename($part, $destination);
         return ['file' => basename($destination), 'sha256' => hash_file('sha256', $destination),

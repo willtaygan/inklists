@@ -26,6 +26,13 @@ try {
   for (const p of ['/../src/Db.php', '/static/app.js', '/index.php', '/.git/config', '/migrations/001_core.sql'])
     check(`${p} is not served`, (await fetch(s.url + p, { method: 'POST' })).status === 404);
 
+  for (const name of ['ALEX', 'alex', ' Alex ']) {
+    const r = await call(s, 'login', { name, password: 'correct horse', kind: 'app', device: 'x' });
+    check(`capitals and spaces around a name do not matter: "${name}"`, r.ok && (await call(s, 'logout', {}, r.token)).ok);
+  }
+  admin(s.db, 'add-person', 'Not Joined');
+  const replies = await Promise.all([['Alex', 'wrong'], ['Nobody', 'wrong'], ['Not Joined', 'wrong']].map(([name, password]) => call(s, 'login', { name, password, device: 'x' })));
+  check('a wrong login says the same for a wrong password, no such name, and no password yet', replies.every(r => r.status === 401 && r.message === replies[0].message) && /Check/.test(replies[0].message), replies.map(r => r.message));
   const app = await call(s, 'login', { name: ' aLEX ', password: 'correct horse', kind: 'app', device: 'E-ink' });
   check('an app gets a token instead of a cookie', /^[0-9a-f]{64}$/.test(app.token) && !app.headers.get('set-cookie'));
   const W = app.token;
@@ -37,9 +44,9 @@ try {
   const R = (await call(s, 'invite/accept', { invite: kid.person.invite, password: 'robin-password', kind: 'app', device: 'R1' })).token;
   for (const [p, b] of [['people', {}], ['people/add', { name: 'Eve' }], ['people/invite', { id: kid.person.id }], ['people/remove', { id: kid.person.id }]])
     check(`${p} is for the admin only`, (await call(s, p, b, R)).status === 403);
-  const willDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.label === 'E-ink');
+  const adminDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.label === 'E-ink');
   check('others see only their own devices', (await call(s, 'devices', {}, R)).devices.every(d => d.person === 'Robin'));
-  check('and cannot sign out yours', (await call(s, 'devices/sign-out', { id: willDevice.id }, R)).status === 404);
+  check('and cannot sign out yours', (await call(s, 'devices/sign-out', { id: adminDevice.id }, R)).status === 404);
 
   const robinDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.person === 'Robin');
   await call(s, 'devices/sign-out', { id: robinDevice.id }, W);
@@ -59,6 +66,7 @@ try {
   check('and that does not lock Robin out elsewhere', tries('Robin', "['198.51.100.2']", 'robin-new-pass')[1] === 1);
   check('one home connection counts as one address', tries('nobody', "array_map(fn($i) => sprintf('2001:db8:1:1::%x', $i), range(1, 40))")[0] === 30);
   check('its neighbour is not counted', tries('nobody', "['2001:db8:1:2::1']")[0] === 1);
+  check('IPv4 addresses written the IPv6 way are counted one by one', tries('nobody', "array_map(fn($i) => '::ffff:192.0.2.' . $i, range(1, 40))")[0] === 40);
   check('an address in an odd form is no crash', tries('nobody', "['', 'fe80::1%eth0']")[0] === 2);
   check('a name gets 100 tries from everywhere together', tries('Robin', "array_map(fn($i) => '203.0.113.' . $i, range(1, 120))")[0] === 100);
   const slow = name => Number(runPhp(`$a = new InkLists\\Auth(InkLists\\Db::open(getenv('INKLISTS_DB'))); $t = hrtime(true);
@@ -92,9 +100,21 @@ try {
   admin(db3, 'restore', `${priv}/now.sqlite`);
   const left = JSON.parse(runPhp(`$p = InkLists\\Db::open(getenv('INKLISTS_DB')); echo json_encode([InkLists\\Db::row($p, 'SELECT count(*) n FROM devices')['n'], InkLists\\Db::row($p, 'SELECT count(*) n FROM invites')['n'], InkLists\\Db::row($p, 'SELECT count(password_hash) n FROM people')['n']]);`, { INKLISTS_DB: db3 }));
   check('restoring a full copy signs out every phone but keeps passwords', left.join() === '0,0,2', left);
+  const opened = runPhp(`$f = getenv('INKLISTS_DB'); try { (fn() => self::connect($f))->bindTo(null, InkLists\\Db::class)(); } catch (PDOException) { echo 'refused '; } echo json_encode(file_exists($f));`, { INKLISTS_DB: `${s.dir}/not-there.sqlite` });
+  check('opening lists that were just moved away does not start empty ones', opened === 'refused false', opened);
+  admin(s.db, 'add-person', 'Mary  Ann'); check('a name typed the way it is shown is found', admin(s.db, 'invite', 'Mary  Ann').includes('#invite='));
   check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":1,"to":1}');
   await call(s, 'logout', {}, W);
   check('signing out works', (await call(s, 'sync', {}, W)).status === 401);
+  // Phones type a curly apostrophe, computers a straight one. The second name is stored the way older releases did.
+  for (const [added, typed] of [['O’Brien', "o'brien"], ["D'Arcy", 'D’Arcy']]) {
+    await call(s, 'invite/accept', { invite: inviteOf(admin(s.db, 'add-person', added)), password: 'apostrophe', kind: 'app', device: 'x' });
+    check(`${added} can sign in as ${typed}`, (await call(s, 'login', { name: typed, password: 'apostrophe', kind: 'app', device: 'x' })).ok);
+    let twice; try { twice = admin(s.db, 'add-person', typed); } catch { twice = ''; }
+    check(`and ${typed} is not a second person`, !/invite=/.test(twice));
+  }
+  runPhp(`$p = InkLists\\Db::open(getenv('INKLISTS_DB')); $p->exec("UPDATE people SET name_key = 'o’brien' WHERE name = 'O’Brien'");`, { INKLISTS_DB: s.db });
+  check('a curly apostrophe saved by an older release still matches', (await call(s, 'login', { name: "O'Brien", password: 'apostrophe', kind: 'app', device: 'x' })).ok);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
 } finally { await s.stop(); }
 finish('login');

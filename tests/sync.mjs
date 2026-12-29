@@ -8,22 +8,26 @@ try {
   const names = ['A', 'B', 'C'];
   const tokens = {};
   for (const n of names) tokens[n] = await person(server, n);
+  let slowest = 0;
   const phone = (n, clock) => {
     const p = { drop: false };
     p.store = new Store(new MemoryStorage(), async body => {
-      const r = await call(server, 'sync', body, tokens[n]);
+      const t = Date.now(), r = await call(server, 'sync', body, tokens[n]);
+      slowest = Math.max(slowest, Date.now() - t);
       if (!r.ok) throw new Error(`${r.status} ${r.error}`);
       if (p.drop) { p.drop = false; throw new Error('signal lost'); }
       return r;
     }, clock);
     return p;
   };
-  const tick = () => new Promise(r => setTimeout(r, 40));
 
   // --- The written cases. Steps happen in order, 40 ms apart. ---
-  // The server's clock is real, so a phone's edits are aged by really waiting between steps.
+  // The server's clock is real, so a phone's edits are aged by really waiting between steps. The trip to the server adds
+  // to that age, so on a busy computer a case only counts if every trip was shorter than the wait; if not, wait longer.
   const { cases } = JSON.parse(readFileSync(`${root}/docs/merge-cases.json`, 'utf8'));
-  const runCase = async c => {
+  const runCase = async (c, wait = 40) => {
+    slowest = 0;
+    const tick = () => new Promise(r => setTimeout(r, wait));
     const wrong = { A: 0, B: 0, C: 0 };
     const phones = Object.fromEntries(names.map(n => [n, phone(n, () => Date.now() + wrong[n])]));
     const L = id(), X = id();
@@ -40,6 +44,7 @@ try {
       else if (s.undo) await st.edit([{ type: 'item', target: X, set: last[s.phone].back, undoes: last[s.phone].op.id }]);
     }
     for (let round = 0; round < 2; round++) for (const n of names) await phones[n].store.sync();
+    if (slowest >= wait && wait < 2000) return runCase(c, Math.max(wait, slowest) * 2);
     for (const n of names) {
       const v = phones[n].store.view().items.get(X);
       const got = v.deleted ? null : v;
@@ -120,6 +125,52 @@ try {
   const sent = await half.store.sync().then(() => true, e => String(e));
   const texts = [...half.store.items.values()].map(i => i.text);
   check('half an emoji does not stop the phone from sending', sent === true && texts.includes('Cake \ufffd') && texts.includes('After the cake 🎂'), sent);
+
+  // --- A restore while a phone holds more edits than one request takes. ---
+  const sql = q => runPhp(`InkLists\\Db::open(getenv('DB'))->exec(getenv('SQL'));`, { DB: server.db, SQL: q });
+  const [holder, other] = [phone('A', now), phone('B', now)], Z = id();
+  await holder.store.edit([{ type: 'item', target: Z, create: true, list: L, set: { text: 'Flour' } }]);
+  sql('UPDATE counter SET rev = rev + 1000'); // a busy week, made after the copy…
+  await holder.store.sync(); await other.store.sync();
+  await holder.store.edit(Array.from({ length: 200 }, (_, i) => ({ type: 'item', target: id(), create: true, list: L, set: { text: `Bulk ${i}` } })));
+  await holder.store.edit([{ type: 'item', target: Z, set: { text: 'Older name' } }]);
+  sql("UPDATE counter SET rev = rev - 1000, epoch = 'restored'"); // …that the copy does not have
+  await new Promise(r => setTimeout(r, 1500));
+  await other.store.sync(); await other.store.edit([{ type: 'item', target: Z, set: { text: 'Newer name' } }]); await other.store.sync();
+  const shownAt = []; holder.store.onchange = () => shownAt.push(holder.store.waiting.length);
+  await holder.store.sync();
+  check('after a restore, the 201st waiting edit does not overwrite a newer one', holder.store.items.get(Z).text === 'Newer name', holder.store.items.get(Z));
+  check('the screen is told after every request, not only at the end', shownAt.includes(1) && shownAt.at(-1) === 0, shownAt);
+  // An edit made in a tab that has not yet heard of the restore.
+  const shared = new MemoryStorage(), sender = body => call(server, 'sync', body, A);
+  const [tab1, tab2] = [new Store(shared, sender, now), new Store(shared, sender, now)];
+  await tab1.sync(); await tab2.load(); sql("UPDATE counter SET epoch = 'restored again'"); await tab1.sync();
+  await tab2.edit([{ type: 'item', target: Z, set: { done: true } }]);
+  await tab2.load();
+  check('nor does one made in a tab that had not heard of the restore', tab2.waiting[0].op.base === 0, tab2.waiting);
+
+  // --- What the server cannot keep is handed back, not dropped. ---
+  const P = id(), balloons = id(), cake = id(), keeper = phone('A', now);
+  await keeper.store.edit([{ type: 'list', target: P, create: true, set: { name: 'Party' } }]);
+  await keeper.store.edit([{ type: 'item', target: cake, create: true, list: P, set: { text: 'Cake' } }]);
+  await keeper.store.sync();
+  await keeper.store.edit([{ type: 'item', target: balloons, create: true, list: P, set: { text: 'Baloons' } }]);
+  await keeper.store.edit([{ type: 'item', target: balloons, set: { text: 'Balloons' } }]);
+  await keeper.store.edit([{ type: 'item', target: cake, set: { done: true } }]);
+  const oops = id();
+  await keeper.store.edit([{ type: 'item', target: oops, create: true, list: P, set: { text: 'Oops' } }]);
+  await keeper.store.edit([{ type: 'item', target: oops, set: { deleted: true } }]);
+  await keeper.store.edit([{ type: 'item', target: Z, set: { text: 'x'.repeat(501) } }]);
+  sql(`DELETE FROM items WHERE list_id = '${P}'; DELETE FROM lists WHERE id = '${P}'; UPDATE counter SET epoch = 'restored once more'`);
+  keeper.drop = true; await keeper.store.sync().catch(() => {}); // the first reply is lost
+  await keeper.store.sync();
+  const lost = () => keeper.store.lost().map(e => [e.about.list, e.set.text ?? e.about.text.slice(0, 20), e.set.done]);
+  const want = JSON.stringify([['Party', 'Balloons', null], ['Party', 'Cake', true], ['Edge', 'x'.repeat(501), null]]);
+  check('edits the server answers gone or rejected are handed back, one line for each item', JSON.stringify(lost()) === want, lost());
+  await keeper.store.load(); await keeper.store.sync();
+  check('and are still there after closing the app', JSON.stringify(lost()) === want, lost());
+  await keeper.store.forgetLost(); await keeper.store.load();
+  check('until the person has seen them', keeper.store.lost().length === 0 && keeper.store.waiting.length === 0);
 
   // --- A list limited to chosen people. ---
   runPhp(`$p = InkLists\\Db::open(getenv('DB')); InkLists\\Db::run($p, "UPDATE lists SET audience = 'chosen' WHERE id = ?", ['${L}']);

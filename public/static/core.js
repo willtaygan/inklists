@@ -3,8 +3,11 @@
 
 export const newId = () => crypto.randomUUID?.() ?? [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
+/** Text the way the server will store it, so that what shows is what is kept, and nothing invisible counts as text. */
+export const tidy = s => s.replace(/[\p{Cc}\s\u180e]+/gu, ' ').trim();
+
 /** Half an emoji, left by a cut-off paste, makes the server refuse the whole request: send a stand-in for it. */
-const whole = op => ({ ...op, set: Object.fromEntries(Object.entries(op.set).map(([k, v]) => [k, typeof v === 'string' ? v.replace(/\p{Cs}/gu, '\ufffd') : v])) });
+const whole = ({ about, ...op }) => ({ ...op, set: Object.fromEntries(Object.entries(op.set).map(([k, v]) => [k, typeof v === 'string' ? v.replace(/\p{Cs}/gu, '\ufffd') : v])) });
 
 /** Apply one waiting edit to a copy of the rows, the way the server will if nobody else changed them. */
 function overlay(rows, op) {
@@ -24,15 +27,19 @@ function overlay(rows, op) {
 export class Store {
   /** @param storage see IdbStorage below; @param send (body) => reply; @param clock the phone's clock */
   constructor(storage, send, clock = () => Date.now()) {
-    Object.assign(this, { storage, send, clock, meta: { cursor: 0, epoch: '', me: null }, lists: new Map(), items: new Map(), waiting: [] });
+    // onchange(ids) runs whenever the rows here change, so that a tap never acts on something the screen does not show yet.
+    // ids: the items other people changed.
+    Object.assign(this, { onchange: () => {}, refused: [], storage, send, clock, meta: { cursor: 0, epoch: '', me: null }, lists: new Map(), items: new Map(), waiting: [] });
   }
 
-  async load() {
+  async load(news = []) {
     const s = await this.storage.read();
     this.meta = { cursor: 0, epoch: '', me: null, ...s.meta };
     this.lists = new Map(s.lists.map(l => [l.id, l]));
     this.items = new Map(s.items.map(i => [i.id, i]));
     this.waiting = s.waiting; // [{ key, op }] in the order they were made
+    this.refused = s.refused; // edits the server could not keep, until the person has seen them
+    this.onchange(news);
   }
 
   /** What to show: the server's rows with this phone's waiting edits on top. */
@@ -44,38 +51,66 @@ export class Store {
 
   /** Save an edit on the phone. It is safe once this resolves, with or without a signal. */
   async edit(changes) {
-    const ops = changes.map(c => ({ id: newId(), made_at: this.clock(), base: this.meta.cursor, ...c }));
-    const rows = await this.storage.add(ops);
+    const v = this.view();
+    // about: the names as they are now, in case the server cannot keep the edit. They are not sent.
+    const about = c => { const row = v[`${c.type}s`].get(c.target); return { text: row?.text ?? row?.name, list: v.lists.get(row?.list ?? c.list)?.name }; };
+    const ops = changes.map(c => ({ id: newId(), made_at: this.clock(), base: this.meta.cursor, about: about(c), ...c }));
+    const rows = await this.storage.add(ops, this.meta.epoch);
     this.waiting.push(...rows.filter(r => !this.waiting.some(w => w.key === r.key)));
     return ops;
   }
 
-  /** Send what is waiting and collect what is new. Returns the ids of items other people changed. */
+  /** What the server could not keep, one entry for each item or list: { type, set, about }. Removing what is gone lost nothing. */
+  lost() {
+    const all = new Map();
+    for (const { type, target, set, about } of this.refused) {
+      const e = all.get(target) ?? { type, set: {}, about: {} };
+      Object.assign(e.set, set);
+      for (const k of ['text', 'list']) e.about[k] ??= about?.[k];
+      all.set(target, e);
+    }
+    return [...all.values()].filter(e => !e.set.deleted);
+  }
+
+  /** The person has seen them. */
+  async forgetLost() {
+    await this.storage.forget(this.refused.map(op => op.id));
+    await this.load();
+  }
+
+  /** Send what is waiting and collect what is new. */
   async sync() {
-    for (const seen = new Set(); ;) {
+    for (;;) {
       await this.load(); // another tab may have sent or added something
+      if (this.meta.signed_out) return; // … or signed out
       const batch = this.waiting.slice(0, 200);
       const reply = await this.send({ epoch: this.meta.epoch, cursor: this.meta.cursor, now: this.clock(), ops: batch.map(w => whole(w.op)) });
       const me = reply.me ?? this.meta.me;
-      if (!reply.reset) for (const i of reply.items) if (i.changed_by !== me?.id) seen.add(i.id);
-      await this.storage.commit({ reset: reply.reset, lists: reply.lists, items: reply.items, sent: batch.map(w => w.key),
-        meta: { cursor: reply.cursor, epoch: reply.epoch, me } });
-      await this.load();
-      if (batch.length < 200) return seen;
+      const refused = batch.map(w => w.op).filter((op, i) => ['gone', 'rejected'].includes(reply.results[i]?.status));
+      await this.storage.commit({ reset: reply.reset, lists: reply.lists, items: reply.items, sent: batch.map(w => w.key), refused,
+        meta: { ...this.meta, cursor: reply.cursor, epoch: reply.epoch, me } });
+      await this.load(reply.reset ? [] : reply.items.filter(i => i.changed_by !== me?.id).map(i => i.id));
+      if (batch.length < 200) return;
     }
   }
 }
 
+/** Revisions from before a restore mean nothing after it: an edit that was based on one is judged by time alone. */
+const noBase = op => ({ ...op, base: 0 });
+
 /** Same behaviour as IdbStorage, in memory: for tests. */
 export class MemoryStorage {
-  constructor() { this.s = { meta: {}, lists: new Map(), items: new Map(), waiting: [] }; this.key = 0; }
-  async read() { return structuredClone({ meta: this.s.meta, lists: [...this.s.lists.values()], items: [...this.s.items.values()], waiting: this.s.waiting }); }
-  async add(ops) { const rows = ops.map(op => ({ key: ++this.key, op })); this.s.waiting.push(...structuredClone(rows)); return rows; }
-  async commit({ reset, lists, items, sent, meta }) {
+  constructor() { this.s = { meta: {}, lists: new Map(), items: new Map(), waiting: [], refused: [] }; this.key = 0; }
+  async read() { return structuredClone({ meta: this.s.meta, lists: [...this.s.lists.values()], items: [...this.s.items.values()], waiting: this.s.waiting, refused: this.s.refused }); }
+  async add(ops, epoch) { const rows = ops.map(op => ({ key: ++this.key, op: epoch === (this.s.meta.epoch ?? '') ? op : noBase(op) })); this.s.waiting.push(...structuredClone(rows)); return rows; }
+  async forget(ids) { this.s.refused = this.s.refused.filter(op => !ids.includes(op.id)); }
+  async commit({ reset, lists, items, sent, refused, meta }) {
     if (reset) { this.s.lists.clear(); this.s.items.clear(); }
     for (const l of lists) this.s.lists.set(l.id, l);
     for (const i of items) this.s.items.set(i.id, i);
     this.s.waiting = this.s.waiting.filter(w => !sent.includes(w.key));
+    if (meta.epoch !== this.s.meta.epoch) this.s.waiting = this.s.waiting.map(w => ({ ...w, op: noBase(w.op) }));
+    this.s.refused.push(...refused);
     this.s.meta = meta;
   }
 }
@@ -111,31 +146,47 @@ export class IdbStorage {
   }
   read() {
     return this.tx('readonly', s => {
-      const lists = s('lists').getAll(), items = s('items').getAll(), ops = s('waiting').getAll(), keys = s('waiting').getAllKeys(), meta = s('meta').get('meta');
-      return () => ({ meta: meta.result ?? {}, lists: lists.result, items: items.result, waiting: ops.result.map((op, i) => ({ key: keys.result[i], op })) });
+      const lists = s('lists').getAll(), items = s('items').getAll(), ops = s('waiting').getAll(), keys = s('waiting').getAllKeys(), meta = s('meta').get('meta'), refused = s('meta').get('refused');
+      return () => ({ meta: meta.result ?? {}, lists: lists.result, items: items.result, waiting: ops.result.map((op, i) => ({ key: keys.result[i], op })), refused: refused.result ?? [] });
     });
   }
-  add(ops) {
+  /** @param epoch the one the edits' bases belong to; another tab may have heard of a restore since */
+  add(ops, epoch) {
     return this.tx('readwrite', s => {
-      const rs = ops.map(op => s('waiting').add(op));
-      return () => rs.map((r, i) => ({ key: r.result, op: ops[i] }));
+      const rows = [], meta = s('meta').get('meta');
+      meta.onsuccess = () => { for (const o of ops) { const op = epoch === (meta.result?.epoch ?? '') ? o : noBase(o); s('waiting').add(op).onsuccess = e => rows.push({ key: e.target.result, op }); } };
+      return () => rows;
     });
   }
-  commit({ reset, lists, items, sent, meta }) {
+  /** The person has seen these refused edits. */
+  forget(ids) {
+    return this.tx('readwrite', s => {
+      const old = s('meta').get('refused');
+      old.onsuccess = () => s('meta').put((old.result ?? []).filter(op => !ids.includes(op.id)), 'refused');
+      return () => {};
+    });
+  }
+  commit({ reset, lists, items, sent, refused, meta }) {
     return this.tx('readwrite', s => {
       if (reset) { s('lists').clear(); s('items').clear(); }
       for (const l of lists) s('lists').put(l);
       for (const i of items) s('items').put(i);
       for (const k of sent) s('waiting').delete(k);
-      s('meta').put(meta, 'meta');
+      const old = s('meta').get('meta');
+      old.onsuccess = () => {
+        if (old.result?.epoch !== meta.epoch) s('waiting').openCursor().onsuccess = e => { const c = e.target.result; if (c) { c.update(noBase(c.value)); c.continue(); } };
+        s('meta').put(meta, 'meta');
+      };
+      if (refused.length) { const r = s('meta').get('refused'); r.onsuccess = () => s('meta').put([...(r.result ?? []), ...refused], 'refused'); }
       return () => {};
     });
   }
+  setMeta(meta) { return this.tx('readwrite', s => { s('meta').put(meta, 'meta'); return () => {}; }); }
   /** Signing in or out: remove the lists from this phone. Waiting edits stay only for the same person. */
   wipe(meta, keepWaiting) {
     return this.tx('readwrite', s => {
       s('lists').clear(); s('items').clear();
-      if (!keepWaiting) s('waiting').clear();
+      if (!keepWaiting) { s('waiting').clear(); s('meta').delete('refused'); }
       s('meta').put({ cursor: 0, epoch: '', ...meta }, 'meta');
       return () => {};
     });

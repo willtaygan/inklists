@@ -14,7 +14,8 @@ use PDO;
  *   2. the phone had already been sent the current value when the edit was made (base >= field rev),
  *      so the person was knowingly changing it;
  *   3. it was made later. "When" is the server's clock minus how long ago the phone says the edit was
- *      made, so a phone set to the wrong time neither wins nor loses because of it.
+ *      made, so a phone set to the wrong time neither wins nor loses because of it, unless its clock is
+ *      corrected between the edit and the send (docs/API.md, Limit).
  */
 final class Sync
 {
@@ -138,9 +139,9 @@ final class Sync
                 $won[$field] = $value;
             }
         }
-        // Unticking something that someone cleared before this phone knew: they still want it.
+        // Unticking something that someone cleared before this phone knew, or undoing a tick: they still want it.
         if ($type === 'item' && ($won['done'] ?? null) === 0 && $row['deleted'] && $row['cleared']
-            && $base < $row['deleted_rev'] && $edit['dev'] !== $row['deleted_dev'] && !isset($won['deleted'])) {
+            && ($undoes !== null || $base < $row['deleted_rev']) && $edit['dev'] !== $row['deleted_dev'] && !isset($won['deleted'])) {
             $won['deleted'] = 0;
         }
         if ($won === []) {

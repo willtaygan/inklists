@@ -17,11 +17,13 @@ final class Db
         return $files;
     }
 
-    private static function connect(string $path): PDO
+    private static function connect(string $path, bool $create = false): PDO
     {
         $pdo = new PDO('sqlite:' . $path, null, null, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            // Only migrate may start a new file: an empty one beside the -wal of lists that were just moved would erase it.
+            PDO::SQLITE_ATTR_OPEN_FLAGS => PDO::SQLITE_OPEN_READWRITE | ($create ? PDO::SQLITE_OPEN_CREATE : 0),
         ]);
         $pdo->exec('PRAGMA busy_timeout = 5000');
         $pdo->exec('PRAGMA foreign_keys = ON');
@@ -43,7 +45,7 @@ final class Db
     /** Create or upgrade. Refuses a database from a newer release, or one whose migrations were edited. */
     public static function migrate(string $path): array
     {
-        $pdo = self::connect($path);
+        $pdo = self::connect($path, true);
         $pdo->exec('PRAGMA journal_mode = WAL');
         $pdo->exec('CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL) STRICT');
         $known = self::migrations();
