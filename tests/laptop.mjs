@@ -24,6 +24,7 @@ try {
   await tab.getByLabel('Add an item').fill('From a second tab'); await tab.keyboard.press('Enter');
   await page.getByRole('checkbox', { name: 'From a second tab' }).waitFor(); check('two tabs stay in step', true);
   await page.screenshot({ path: `${shots}/7-laptop.png` });
+  await page.emulateMedia({ colorScheme: 'dark' }); await page.screenshot({ path: `${shots}/7-laptop-dark.png` }); await page.emulateMedia({ colorScheme: 'light' });
   check('nothing runs off the side', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await s.stop(); await page.reload(); await page.getByRole('checkbox', { name: 'Deck screws' }).waitFor(); check('it opens without a connection', true);
   check('no script errors', errors.length === 0, errors);
