@@ -27,9 +27,9 @@ if ! has_block; then
     bash "$here/caddy-site.sh" add
 else
     host=$(sed -n 's/^host=//p' $conf)
-    code=$(curl -sk -o /dev/null --max-time 10 -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/") || true
-    if [[ $code != 200 ]]; then
-        echo "WARNING: $host is in the Caddyfile, but Caddy does not answer for it here ($code). If the file was just changed, load it with:  sudo systemctl reload caddy   Then check your other sites too."
+    page=$(curl -sk --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host/") || true
+    if [[ $page != *'<title>InkLists'* ]]; then
+        echo "WARNING: $host is in the Caddyfile, but InkLists does not answer there. If the file was just changed, load it with:  sudo systemctl reload caddy   Then check your other sites too."
     elif sed -n '/^# >>> inklists/,/^# <<< inklists/p' /etc/caddy/Caddyfile | cmp -s - <(sed "s/SITE_HOST/$host/" "$here/caddy-block.txt"); then
         echo 'The website address is already set up.'
     else
