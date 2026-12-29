@@ -127,12 +127,12 @@ class JourneyTest {
         press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list")
         back(); see("Offline. Showing what this phone last saw."); signal(true); Thread.sleep(3000)
     }
-    /** Sharing with everyone takes 3 seconds to arrive here, and after sharing with chosen people the next sync fails: see test-phone.mjs. */
+    /** Sharing with everyone takes 9 seconds to arrive here, and after sharing with chosen people the next sync fails: see test-phone.mjs. */
     @Test fun step2c_slowSharing() {
         // A first Save still on its way, left with Back and Stay, and then another choice: the last one is what counts.
         press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); press("Just me"); press("Save"); see("Saved. Shared with: Just me.")
         press("Shared with"); see("Also people who join later."); press("Everyone"); press("Save"); back(); see("Leave now?"); press("Stay"); press("Just me"); press("Save"); see("Saved. Shared with: Just me.")
-        Thread.sleep(4000); press("Shared with"); see("Also people who join later."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected()
+        Thread.sleep(9000); press("Shared with"); see("Also people who join later."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected()
         // Saved, but this phone could not hear who sees it now: it does not name the old choice.
         press("Chosen people"); tick("B"); press("Save"); see("Saved."); phone.onNodeWithText("Saved. Shared with", substring = true).assertDoesNotExist()
         press("Shared with"); see("Also people who join later."); box("B").assertIsOn(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")

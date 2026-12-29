@@ -30,12 +30,12 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
       await wait(500);
     }
   };
-  // The phone reaches the server through here. When `slow`: sharing with everyone takes 3 seconds to get there, and after sharing with
+  // The phone reaches the server through here. When `slow`: sharing with everyone takes 9 seconds to get there, and after sharing with
   // chosen people the server is busy for the next sync.
   let slow = false, busy = false;
   const road = createServer(async (q, a) => {
     let body = ''; for await (const part of q) body += part;
-    if (slow && q.url.endsWith('/lists/share') && body.includes('"everyone"')) await wait(3000);
+    if (slow && q.url.endsWith('/lists/share') && body.includes('"everyone"')) await wait(9000);
     if (busy && q.url.endsWith('/sync')) { busy = false; a.writeHead(503, { 'Content-Type': 'application/json' }); return a.end('{"ok":false,"error":"busy","message":"InkLists is busy."}'); }
     try {
       const { host, connection, 'content-length': _, 'accept-encoding': __, ...headers } = q.headers;
