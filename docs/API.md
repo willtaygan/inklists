@@ -13,7 +13,9 @@ phone's secure storage and send it as `Authorization: Bearer <token>`. It lasts 
 after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it is. `logout` ends this device's token.
 
 `401 signed_out` on any call means the token is finished: take the lists off the phone and ask for the password. Keep unsent edits
-only for the same person.
+only for the same person, and ask before signing out, or somebody else's sign-in, drops them or refused edits not read yet. Do not sync
+between sending a sign-in and storing whose lists these are, or one person's edits go out as the other's; that
+also holds if the app is closed in between. A `401` to a call sent before a newer sign-in says nothing about the newer one.
 
 ## sync: the one main call
 
@@ -35,8 +37,11 @@ The reply:
 ```
 
 In one local transaction: if `reset`, forget all stored rows; store every row returned (whole rows, replace by `id`); drop the edits
-just sent, **whatever their status**; save `epoch` and `cursor`. If the call fails or times out, change nothing and send the same
-edits, with the same ids, again later.
+just sent, **whatever their status**; keep a copy of those answered `gone` or `rejected` until the person has seen them (see `status`
+below); save `epoch` and `cursor`; and if the new `epoch` differs from the one you had stored, set `base` to `0` in **every edit still
+waiting**. The server was restored from a copy, so old revisions mean nothing, and a second batch sent with them could overwrite newer
+edits. An edit whose `base` was read before the change and is saved after it needs `0` too. If the call fails or times out, change
+nothing and send the same edits, with the same ids, again later.
 
 ### An edit
 
@@ -48,20 +53,31 @@ edits, with the same ids, again later.
 - `set`: for an item any of `text` (1 to 500 characters), `done`, `deleted`; for a list `name` (1 to 80), `archived`.
 - New list or item: add `"create": true` and choose the id yourself (a UUID); an item also needs `"list"`.
 - "Clear ticked": one edit per ticked item, `"set": {"deleted": true}, "only_if_done": true`.
-- Undo: the opposite `set`, plus `"undoes": "<id of the edit being undone>"`.
+- Undo: the opposite `set`, plus `"undoes": "<id of the edit being undone>"`. Undoing a tick also brings the item back if someone has
+  cleared it since; the phone sees that with the reply.
 
 `status` is `applied`; `newer_kept` (someone's later edit stands); `skipped` (a clear or undo that no longer fits); `exists`; `gone`
-(removed over 30 days ago); or `rejected` with an `error`. None needs a retry, because the rows returned show the outcome.
+(the item was removed over 30 days ago, or it or its list was made after the copy the server was restored from); or `rejected` with an
+`error`. `results` has one entry for each edit, in the order sent. None needs a retry. For most, the rows returned show the outcome.
 
-`deleted_at` in a reply is when the removal reached the server; an item can be restored for 30 days from then. Text must be whole
+**`gone` and `rejected` must be shown to the person.** No row comes back for them, and this phone may hold the only copy, such as an item
+added offline to a list the restored copy does not have. Save them in the same transaction that drops the edits, show the text and the
+list's name on every screen while signed in, until the person has read it, and also after the app was closed. A removal of something `gone` needs no
+message. Keep the names with the edit when it is made: after a restore the rows they came from are no longer on the phone
+(`Store.lost()` in `public/static/core.js`).
+
+`deleted_at` in a reply is when the removal reached the server; an item can be restored for 30 days from then. Text is trimmed, and
+control characters and runs of spaces become one space; text with nothing left is `rejected`, so tidy it before saving. Text must be whole
 characters: half of a surrogate pair makes the whole request fail with `400 bad_json`.
 
 ### How edits merge
 
 Each field merges on its own. An edit wins if the same device wrote the current value, or the phone had already seen that value
-(`base`), or it was made later. "Later" uses how long ago the phone says it was made, so wrong clocks do not matter.
-**Limit:** a slow connection can add its own delay to an edit's age, so two people changing the same field within a few seconds of
-each other may come out either way. Every phone still ends up showing the same thing.
+(`base`), or it was made later. "Later" uses how long ago the phone says it was made, so a clock that is wrong does not matter as long
+as it stays equally wrong. **Limit:** if the phone's clock is corrected between the edit and the send, the edit looks older or newer by
+that much, and can lose to an older edit or win over a newer one. A client that can read the time since the phone started should use
+that to correct `made_at` before sending; a browser cannot. **Limit:** a slow connection can add its own delay to an edit's age, so two
+people changing the same field within a few seconds of each other may come out either way. Every phone still ends up showing the same thing.
 
 `merge-cases.json` holds these rules as test cases. A new client should pass them all (`tests/sync.mjs` shows how to run them).
 

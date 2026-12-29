@@ -1,21 +1,33 @@
 // The real screens in Safari's engine at iPhone size: two family members' phones side by side.
 import { mkdirSync } from 'node:fs';
 import { webkit, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, runPhp } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer();
 const browser = await webkit.launch();
-const errors = [];
+const errors = [], asked = [];
+let answer = true; // to the browser's own yes/no boxes
 try {
   const phone = async (invite, scheme = 'light') => {
     const ctx = await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url, colorScheme: scheme });
     // Lets a test drop the phone's database connection the way iOS does to an app in the background.
     await ctx.addInitScript(() => { const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...a) { const r = open.apply(this, a); r.addEventListener('success', () => { window.phoneDb = r.result; }); return r; }; });
+    // Lets a test hold back or fail the phone's syncing: window.net = 'hold' or 'fail'.
+    await ctx.addInitScript(() => {
+      const real = window.fetch; Object.assign(window, { held: [], sent: 0, syncs: 0 });
+      window.fetch = (url, o) => {
+        if (!String(url).endsWith('/sync')) return real(url, o);
+        window.syncs++;
+        const go = async () => { const r = await real(url, o); if (JSON.parse(o.body).ops.length) window.sent++; return r; };
+        if (window.net === 'fail') return Promise.reject(new TypeError('no signal'));
+        return window.net === 'hold' ? new Promise((yes, no) => window.held.push(() => go().then(yes, no))) : go();
+      };
+    });
     const page = await ctx.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', e => errors.push(String(e)));
-    page.on('dialog', d => d.accept());
+    page.on('dialog', d => { asked.push(d.message()); return answer ? d.accept() : d.dismiss(); });
     await page.goto(`/#invite=${invite}`);
     return page;
   };
@@ -103,11 +115,26 @@ try {
   await add(alex, 'Candles').catch(() => {});
   await ok('edits still work after the phone dropped its database', () => item(robin, 'Candles').waitFor());
 
+  // Slow connection: news arrives with one reply while the next request hangs. A tap must do what the screen shows.
+  await robin.evaluate(() => { window.net = 'hold'; });
+  await ok('news is drawn while the next request is still on its way', async () => {
+    await robin.waitForFunction(() => window.held.length === 1);
+    const before = await alex.evaluate(() => window.sent);
+    await item(alex, 'Eggs').click(); await alex.waitForFunction(n => window.sent > n, before);
+    await robin.evaluate(() => { dispatchEvent(new Event('online')); window.held[0](); });
+    await robin.waitForFunction(() => window.held.length === 2);
+    await ticked(robin, 'Eggs');
+  });
+  await robin.evaluate(() => { window.net = 'ok'; window.held.slice(1).forEach(go => go()); });
+  await item(alex, 'Eggs').click(); await ticked(alex, 'Eggs', false); await ticked(robin, 'Eggs', false);
+
   // Without a signal
   await s.stop();
   await item(alex, 'Eggs').click();
   await alex.getByRole('button', { name: 'Edit Milk' }).click(); await alex.getByLabel('Edit item').fill('Oat milk'); await alex.getByRole('button', { name: 'Save' }).click();
-  await item(robin, 'Milk').click(); await add(robin, 'Bread');
+  await item(robin, 'Milk').click();
+  await robin.getByLabel('Add an item').fill('\u0085'); await robin.getByLabel('Add an item').press('Enter'); await add(robin, 'Bread');
+  check('an item of only invisible characters is not added', await robin.locator('[role=checkbox]').evaluateAll(all => all.every(e => /[^\p{Cc}\s]/u.test(e.ariaLabel))));
   await ok('it says it is offline and what is waiting', () => robin.getByText('Offline. 2 changes will be sent later.').waitFor());
   await robin.screenshot({ path: `${shots}/4-offline-dark.png`, fullPage: true });
   await robin.reload();
@@ -149,10 +176,31 @@ try {
   await ok('a long list name is cut between characters, not inside one', () => alex.getByRole('heading', { name: 'a' + '🎂'.repeat(79), exact: true }).waitFor());
   await alex.getByRole('button', { name: 'All lists' }).click();
 
+  // An item added without a signal to a list that the restored copy does not have.
+  await alex.getByLabel('New list').fill('Party'); await alex.getByLabel('New list').press('Enter');
+  await alex.getByRole('heading', { name: 'Party' }).waitFor();
+  await robin.goto('/#/'); await robin.getByRole('button', { name: /Party/ }).click();
+  await robin.getByRole('heading', { name: 'Party' }).waitFor();
+  await s.stop();
+  await add(robin, 'Balloons');
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM lists WHERE name = 'Party'; UPDATE counter SET epoch = 'restored'");`, { DB: s.db });
+  await s.start();
+  const notice = robin.getByRole('region', { name: 'Not saved' });
+  await ok('an edit that could not be kept is shown', async () => { await robin.evaluate(() => dispatchEvent(new Event('online'))); await notice.getByText('Balloons (Party)').waitFor(); });
+  await robin.screenshot({ path: `${shots}/8-not-saved-dark.png` });
+  await robin.reload();
+  await ok('and still is after closing the app', () => notice.getByText('Balloons (Party)').waitFor());
+  await ok('until it is read', async () => { await notice.getByRole('button', { name: 'OK' }).click(); await notice.waitFor({ state: 'hidden' }); await robin.reload(); await robin.getByRole('button', { name: 'Settings' }).or(robin.getByRole('button', { name: 'All lists' })).first().waitFor(); check('…and does not come back', !await notice.isVisible()); });
+  await alex.goto('/#/');
+  await robin.goto('/#/'); await robin.getByRole('button', { name: /Shopping/ }).click();
+  await robin.evaluate(() => { window.net = 'fail'; });
+  await add(robin, 'Unsent tea');
+
   await alex.getByRole('button', { name: 'Settings' }).click();
   await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).waitFor();
   await alex.screenshot({ path: `${shots}/5-settings.png`, fullPage: true });
   await alex.getByRole('button', { name: 'Sign out Robin’s iPhone' }).click();
+  await robin.evaluate(() => { window.net = 'ok'; dispatchEvent(new Event('online')); });
   await ok('a phone signed out from afar shows the sign-in page', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
   const left = await robin.evaluate(() => new Promise(r => { const o = indexedDB.open('inklists'); o.onsuccess = () => { const q = o.result.transaction('items').objectStore('items').count(); q.onsuccess = () => r(q.result); }; }));
   check('and the lists are gone from it', left === 0, left);
@@ -163,8 +211,16 @@ try {
   await robin.locator('.pass').getByRole('button').click(); await robin.getByRole('button', { name: 'Sign in' }).click();
   await ok('a wrong password says so', () => robin.getByText('do not match').waitFor());
   check('and hides the password again', await robin.locator('.pass input[type=password]').count() === 1);
+  const wasAsked = async () => { for (let i = 0; !asked.length; i++) { if (i > 80) throw new Error('nothing was asked'); await new Promise(r => setTimeout(r, 100)); } };
+  const freshPage = p => p.waitForFunction(() => document.querySelector('[name=name]')?.value === '' && !document.querySelector('[name=name][readonly]'));
+  const signInAs = async who => { await robin.getByLabel('Your name').fill(who); await robin.getByLabel('Password', { exact: true }).fill(`${who}-password`); await robin.getByRole('button', { name: 'Sign in' }).click(); };
+  answer = false; asked.length = 0; await signInAs('Alex');
+  await ok('signing in as someone else asks before dropping unsent edits', async () => { await wasAsked(); await freshPage(robin); await robin.getByText('Sign in as Robin').waitFor(); check('…and says whose and how many', /^1 change .*Robin/.test(asked.join()), asked); });
+  answer = true;
+  await robin.getByLabel('Your name').fill('Robin');
   await robin.getByLabel('Password', { exact: true }).fill('Robin-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
   await ok('signing back in brings the lists back', () => robin.getByRole('button', { name: /Shopping/ }).waitFor());
+  await ok('and saying no kept the unsent edit', async () => { await robin.getByRole('button', { name: /Shopping/ }).click(); await item(robin, 'Unsent tea').waitFor(); await robin.locator('#status').waitFor({ state: 'hidden' }); await robin.goto('/#/'); });
   await robin.getByRole('button', { name: 'Settings' }).click();
   await robin.getByText('This device', { exact: true }).waitFor();
   check('a family member does not see the people page', await robin.getByText('Name of someone to invite').count() === 0 && await robin.getByLabel('Name of someone to invite').count() === 0);
@@ -200,6 +256,104 @@ try {
   await ok('the eye on the sign-in page, light', () => eyes(guest, 'Password', '6-signin-eye-light'));
   await guest.getByRole('button', { name: 'Sign in' }).click();
   await ok('a name in capitals signs in', () => guest.getByRole('heading', { name: 'Lists', exact: true }).waitFor());
+
+  // Two windows of one browser: while one asks about unsent edits, the other must not send them as the new person.
+  const kim = await phone(inviteOf(admin(s.db, 'add-person', 'Kim'))); await join(kim, 'Kim');
+  await kim.getByLabel('New list').fill('Camping'); await kim.getByLabel('New list').press('Enter');
+  await kim.getByRole('heading', { name: 'Camping' }).waitFor();
+  const second = await kim.context().newPage(); second.setDefaultTimeout(9000);
+  await second.goto(kim.url()); await second.getByRole('heading', { name: 'Camping' }).waitFor();
+  for (const w of [kim, second]) await w.evaluate(() => { window.net = 'fail'; });
+  await add(second, 'Tent');
+  await second.getByText('Offline. 1 change').waitFor();
+  kim.removeAllListeners('dialog'); asked.length = 0;
+  let safe = false;
+  kim.on('dialog', async d => {
+    asked.push(d.message());
+    await second.evaluate(() => { window.net = 'ok'; dispatchEvent(new Event('online')); });
+    await new Promise(r => setTimeout(r, 1500));
+    await second.reload(); await new Promise(r => setTimeout(r, 1000));
+    safe = await second.getByRole('button', { name: 'Sign in' }).isVisible();
+    await d.dismiss();
+  });
+  await kim.goto(`/#invite=${inviteOf(admin(s.db, 'add-person', 'Lee'))}`);
+  await kim.getByLabel(/^New password/).fill('Lee-password'); await kim.getByLabel('The same password again').fill('Lee-password'); await kim.getByRole('button', { name: 'Save and open my lists' }).click();
+  await ok('saying no on an invite leaves the first person to sign in', async () => { await wasAsked(); await freshPage(kim); await kim.getByText('Sign in as Kim').waitFor(); });
+  const owner = () => runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), "SELECT p.name FROM items i JOIN people p ON p.id = i.created_by WHERE i.text = 'Tent'"));`, { DB: s.db });
+  check('another window does not send them as the new person', asked.length === 1 && owner() === '[]', [asked, owner()]);
+  check('an app closed while asking and opened again does not go on as the first person', safe);
+  await second.close();
+  await kim.evaluate(() => { window.net = 'ok'; });
+  const enterAs = async who => { await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
+  await enterAs('Kim'); await kim.getByRole('button', { name: /Camping/ }).click(); await item(kim, 'Tent').waitFor();
+  await ok('they go as the person who made them', async () => { for (let i = 0; owner() !== '[{"name":"Kim"}]'; i++) if (i > 20) throw new Error(owner()); });
+
+  // Edits the server could not keep, not read yet: signing out, or in as someone else, asks too.
+  kim.removeAllListeners('dialog'); kim.on('dialog', d => { asked.push(d.message()); return d.dismiss(); });
+  await kim.evaluate(() => { window.net = 'fail'; });
+  await add(kim, 'Stove');
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM items WHERE list_id IN (SELECT id FROM lists WHERE name = 'Camping'); DELETE FROM lists WHERE name = 'Camping'; UPDATE counter SET epoch = 'restored 2'");`, { DB: s.db });
+  await kim.evaluate(() => { location.hash = '#/settings'; }); await kim.getByRole('button', { name: 'Sign out of this device' }).waitFor();
+  asked.length = 0; await kim.evaluate(() => { window.net = 'ok'; });
+  await kim.getByRole('button', { name: 'Sign out of this device' }).click();
+  const unread = kim.getByRole('region', { name: 'Not saved' }).getByText('Stove (Camping)');
+  await ok('signing out asks before dropping an edit refused at that moment', async () => { await unread.waitFor(); check('…and asked once', asked.length === 1, asked); });
+  await kim.evaluate(async () => { await fetch('/api/v1/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); dispatchEvent(new Event('online')); });
+  await kim.getByRole('button', { name: 'Sign in' }).waitFor(); asked.length = 0;
+  await enterAs('Lee');
+  await ok('so does signing in as someone else', async () => { await wasAsked(); await freshPage(kim); await kim.getByText('Sign in as Kim').waitFor(); check('…and asked', asked.length === 1, asked); });
+  await enterAs('Kim'); await ok('and the edit is still shown', () => unread.waitFor());
+
+  // An invite that fails leaves the person signed in, and the lists go on being kept in step.
+  const inviteFor = who => inviteOf(admin(s.db, 'add-person', who));
+  const openInvite = async (invite, who) => { await kim.evaluate(i => { location.hash = `#invite=${i}`; }, invite); await kim.getByRole('heading', { name: `Hello, ${who}` }).waitFor(); await kim.getByLabel(/^New password/).fill(`${who}-password`); await kim.getByLabel('The same password again').fill(`${who}-password`); };
+  const save = () => kim.getByRole('button', { name: 'Save and open my lists' }).click();
+  await openInvite(inviteFor('Mia'), 'Mia');
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec('DELETE FROM invites');`, { DB: s.db });
+  await save(); await kim.locator('form .error').getByText(/\w/).waitFor();
+  await kim.evaluate(() => { location.hash = '#/'; window.syncs = 0; });
+  await ok('after a failed invite the lists stay, and stay in step', async () => { await kim.getByRole('heading', { name: 'Lists', exact: true }).waitFor(); await kim.waitForFunction(() => window.syncs > 1); });
+
+  // An edit that arrives while the question is open was not part of the answer.
+  const other = await kim.context().newPage(); await other.goto('/'); await other.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+  kim.removeAllListeners('dialog'); asked.length = 0;
+  kim.on('dialog', async d => {
+    asked.push(d.message());
+    if (asked.length > 1) return d.dismiss();
+    await other.evaluate(async () => { const { IdbStorage } = await import('/core.js'); await new IdbStorage().add([{ id: 'late-edit-1', type: 'list', target: 'late-list-1', create: true, set: { name: 'Late' }, made_at: Date.now(), base: 0 }], ''); });
+    await d.accept();
+  });
+  await openInvite(inviteFor('Noa'), 'Noa'); await save();
+  await ok('an edit made while it asks makes it ask again', async () => { await freshPage(kim); check('…with the new number', /^1 /.test(asked[0]) && /^2 /.test(asked[1]), asked); });
+  await other.close(); asked.length = 0;
+  await enterAs('Kim'); await ok('and it is kept', () => kim.getByRole('button', { name: /Late/ }).waitFor());
+
+  // An old sign-in's refusal that arrives late must not end the new one.
+  const newLink = JSON.parse(runPhp(`$p = InkLists\\Db::open(getenv('DB')); echo json_encode((new InkLists\\Auth($p))->invite(InkLists\\Db::row($p, "SELECT id FROM people WHERE name = 'Kim'")['id']));`, { DB: s.db }));
+  await openInvite(newLink.token ?? newLink, 'Kim');
+  await kim.evaluate(async () => {
+    window.net = 'hold'; window.held.length = 0; dispatchEvent(new Event('online'));
+    await fetch('/api/v1/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  });
+  await kim.waitForFunction(() => window.held.length > 0);
+  await save(); await kim.evaluate(() => { window.net = 'ok'; window.held.forEach(go => go()); });
+  await ok('a late refusal of the old sign-in does not end the new one', async () => { await kim.getByRole('button', { name: /Late/ }).waitFor(); await new Promise(r => setTimeout(r, 1500)); check('…and it stays', await kim.getByRole('button', { name: /Late/ }).isVisible()); });
+
+  // The phone's own database keeps the promises that sync.mjs checks with the one in memory.
+  const kept = await alex.evaluate(async () => {
+    const { IdbStorage } = await import('/core.js'), db = new IdbStorage('test');
+    const op = n => ({ id: n, base: 5 }), commit = (epoch, sent, refused) => db.commit({ reset: false, lists: [], items: [], sent, refused, meta: { epoch, cursor: 9 } });
+    await commit('one', [], []);
+    const rows = await db.add([op('a'), op('b'), op('c')], 'one');
+    await commit('one', [rows[0].key], [op('a')]); const same = (await db.read()).waiting.map(w => w.op.base);
+    await commit('two', [rows[1].key], [op('b')]); const restored = (await db.read()).waiting.map(w => w.op.base);
+    const late = (await db.add([op('d')], 'one'))[0].op.base, fine = (await db.add([op('e')], 'two'))[0].op.base;
+    await db.forget(['a']); const refused = (await db.read()).refused.map(o => o.id);
+    await db.wipe({}, true); const same2 = (await db.read()).refused.length; await db.wipe({}, false);
+    return { same, restored, late, fine, refused, same2, end: (await db.read()).refused.length };
+  });
+  check('the phone database forgets bases after a restore and keeps refused edits until seen',
+    JSON.stringify(kept) === JSON.stringify({ same: [5, 5], restored: [0], late: 0, fine: 5, refused: ['b'], same2: 1, end: 0 }), kept);
 
   check('no script errors', errors.length === 0, errors);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));

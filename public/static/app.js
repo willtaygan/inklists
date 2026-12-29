@@ -1,4 +1,4 @@
-import { Store, IdbStorage, newId } from '/core.js';
+import { Store, IdbStorage, newId, tidy } from '/core.js';
 
 const $ = id => document.getElementById(id);
 const screen = $('screen'), toast = $('toast'), dialog = $('dialog');
@@ -40,17 +40,17 @@ async function pump() {
   if (!signedIn()) return;
   clearTimeout(timer);
   running = true;
+  const { since } = store.meta;
   try {
     do {
       again = false;
       const before = store.meta.cursor;
-      const seen = await alone(() => store.sync());
-      for (const id of seen) news.add(id);
+      await alone(() => store.sync());
       if (store.meta.cursor !== before) tabs?.postMessage('changed');
     } while (again);
     failures = 0; problem = '';
   } catch (e) {
-    if (e.status === 401) await signedOut();
+    if (e.status === 401) await signedOut(since);
     else { failures++; problem = e.status === 0 ? 'Offline' : 'InkLists is not answering'; }
   } finally {
     running = false;
@@ -61,16 +61,64 @@ async function pump() {
 tabs?.addEventListener('message', async () => { await store.load(); signedIn() ? refresh() : go(); });
 addEventListener('online', pump);
 
-/** This phone was signed out: take the lists off it, but keep unsent edits for the same person. */
-async function signedOut() {
-  await alone(() => storage.wipe({ me: store.meta.me, signed_out: true }, true));
+/** This phone was signed out: take the lists off it, but keep unsent edits for the same person.
+ *  @param since the sign-in that was refused: a late refusal must not end a newer one. */
+async function signedOut(since) {
+  const over = await alone(async () => {
+    await store.load();
+    if (store.meta.since !== since) return false;
+    await storage.wipe({ me: store.meta.me, signed_out: true }, true);
+    return true;
+  });
   await store.load();
+  if (!over) return;
   tabs?.postMessage('changed');
   go();
 }
-async function enter(person) {
-  await alone(() => storage.wipe({ me: person }, store.meta.me?.id === person.id));
+/** Edits that signing out, or in as someone else, would drop: not sent yet, or refused and not read yet. */
+const unsaved = () => store.waiting.length + store.lost().length;
+/** Ask before dropping them, and again if another window added more meanwhile. */
+async function mayDrop(question) {
+  for (let agreed = 0; ;) {
+    await store.load();
+    const n = unsaved();
+    if (n <= agreed) return true;
+    if (!confirm(question(n))) return false;
+    agreed = n;
+  }
+}
+/** @param request signs in. No window syncs from before it until the lists here are the new person's, or one person's edits
+ *  would go out under the other's cookie. The phone counts as signed out meanwhile, in case the app is closed halfway. */
+async function enter(request) {
+  let kept;
+  try {
+    kept = await alone(async () => {
+      await store.load();
+      const before = store.meta, was = before.me;
+      if (signedIn()) { await storage.setMeta({ ...before, signed_out: true }); tabs?.postMessage('changed'); }
+      let person;
+      try { ({ person } = await request()); } catch (e) {
+        if (e.status) await storage.setMeta(before); // no answer at all: nobody knows whose the cookie is now
+        throw e;
+      }
+      const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
+      const stop = was && !same && !await mayDrop(n => `${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`);
+      await storage.wipe(stop ? { me: was, signed_out: true } : { me: person, since: newId() }, stop || same);
+      return stop ? was : null;
+    });
+  } catch (e) {
+    await store.load();
+    tabs?.postMessage('changed');
+    pump();
+    throw e;
+  }
   await store.load();
+  tabs?.postMessage('changed');
+  if (kept) {
+    await api('logout').catch(() => {}); // before the page can be used again: a late answer would end the next sign-in
+    history.replaceState(null, '', '/#/');
+    return go();
+  }
   navigator.storage?.persist?.();
   history.replaceState(null, '', '/#/');
   go();
@@ -101,6 +149,23 @@ async function editWithUndo(message, changes, back) {
 
 // ---- Screens ----
 let refresh = () => {}, news = new Set();
+store.onchange = ids => { for (const id of ids) news.add(id); paintLost(); refresh(); };
+/** What the server could not keep, on every screen until the person has read it: this phone may hold the only copy. */
+let painted = '[]';
+function paintLost() {
+  const box = $('lost'), all = signedIn() ? store.lost() : [], now = JSON.stringify(all);
+  if (now === painted) return; // nothing under a finger is replaced
+  painted = now;
+  box.hidden = !all.length;
+  box.replaceChildren(...(all.length ? [h('h2', {}, 'Not saved'),
+    h('p', {}, 'InkLists could not keep these changes. The list or item may be gone. Add them again if you still need them.'),
+    h('ul', {}, all.map(({ type, set, about }) => {
+      const name = set.text ?? set.name ?? about.text ?? (type === 'list' ? 'A list' : 'An item');
+      const what = [set.done && 'ticked', set.archived && 'archived'].filter(Boolean).map(w => `, ${w}`).join('');
+      return h('li', {}, h('span', {}, `${name}${type === 'item' && about.list ? ` (${about.list})` : ''}${what}`));
+    })),
+    h('button', { class: 'main', onclick: () => store.forgetLost().then(() => tabs?.postMessage('changed')) }, 'OK')] : []));
+}
 const settling = new Set(); // just ticked here: stays put long enough to see the line drawn
 const statusLine = () => h('div', { id: 'status', role: 'status', hidden: true });
 function paintStatus() {
@@ -178,8 +243,9 @@ function form(onsubmit, button, ...fields) {
   } }, ...fields, error, submit);
 }
 function signIn() {
-  show('', h('h1', {}, 'InkLists'), form(
-    async ({ name, password }) => enter((await api('login', { name, password, device: deviceName() })).person), 'Sign in',
+  const n = unsaved(), me = store.meta.me;
+  show('', h('h1', {}, 'InkLists'), me && n ? h('p', {}, `${n} ${n === 1 ? 'change' : 'changes'} by ${me.name} ${n === 1 ? 'is' : 'are'} not saved yet. Sign in as ${me.name} to keep ${n === 1 ? 'it' : 'them'}.`) : null, form(
+    async ({ name, password }) => enter(() => api('login', { name, password, device: deviceName() })), 'Sign in',
     h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
     passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
   h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
@@ -202,7 +268,7 @@ async function welcome(invite) {
   show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
     async ({ password, again }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
-      await enter((await accept(invite, name, password)).person);
+      await enter(() => accept(invite, name, password));
     }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
     passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
@@ -213,7 +279,7 @@ function addRow(label, placeholder, add) {
   const input = h('input', { 'aria-label': label, placeholder, maxlength: 500, enterkeyhint: 'done', autocomplete: 'off', autocapitalize: 'sentences' });
   return h('form', { class: 'add', onsubmit: async e => {
     e.preventDefault();
-    const text = input.value.trim();
+    const text = tidy(input.value);
     if (!text) return;
     input.value = '';
     try { await add(text); } catch { input.value = text; }
@@ -307,7 +373,7 @@ dialog.addEventListener('click', e => { if (e.target === dialog) close(); });
 function editBox(heading, value, max, save, ...others) {
   const box = h('textarea', { name: 'text', rows: 2, maxlength: max, 'aria-label': heading, enterkeyhint: 'done' });
   box.value = value;
-  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = box.value.trim(); close(); if (t && t !== value) save(t); } }, box,
+  const f = h('form', { onsubmit: e => { e.preventDefault(); const t = tidy(box.value); close(); if (t && t !== value) save(t); } }, box,
     h('div', { class: 'bar' }, h('button', { class: 'main', type: 'submit' }, 'Save'), h('button', { type: 'button', class: 'link', onclick: close }, 'Cancel'), ...others));
   box.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); f.requestSubmit(); } });
   ask(h('h2', {}, heading), f);
@@ -341,12 +407,19 @@ function removedScreen(id) {
 
 async function settingsScreen() {
   const me = store.meta.me, error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
-  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut() : (error.textContent = e.message); } };
+  const { since } = store.meta;
+  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut(since) : (error.textContent = e.message); } };
   const leave = act(async () => {
     await pump();
-    if (store.waiting.length && !confirm(`${store.waiting.length} of your changes have not been sent. Sign out and lose them?`)) return;
-    await api('logout');
-    await alone(() => storage.wipe({}, false)); await store.load(); tabs?.postMessage('changed');
+    if (!signedIn()) return;
+    const left = await alone(async () => {
+      if (!await mayDrop(n => `${n} of your changes ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign out and lose ${n === 1 ? 'it' : 'them'}?`)) return false;
+      await api('logout');
+      await storage.wipe({}, false);
+      return true;
+    });
+    if (!left) return;
+    await store.load(); tabs?.postMessage('changed');
     location.hash = '#/'; go();
   });
   show('Settings', back(), h('h1', {}, 'Settings'), h('p', {}, `Signed in as ${me.name}.`), h('button', { class: 'link', onclick: leave }, 'Sign out of this device'), error, rest);
