@@ -20,10 +20,17 @@ Both tests start their own private server with an empty database. The second cle
 
 ## Put it on a Kompakt
 
-The Kompakt cannot install an app file (APK) by itself. Mudita's way, with a computer and a USB cable: open Mudita Center 3.1.0 or later, go to
-Manage Files > App installers, add the file, click it and accept the warning ([Mudita's steps](https://support.mudita.com/en/support/solutions/articles/77000595285-installing-third-party-apps-via-mudita-center)).
-Do the same for each new version. App stores that install on the phone itself, such as Obtainium, may be blocked. Nobody has tried InkLists on a real
-Kompakt yet: it is tested on an Android 12 emulator with the same screen size.
+**With Obtainium.** [Obtainium](https://github.com/ImranR98/Obtainium) installs apps on the Kompakt itself, and works on MuditaOS K 2.0. In Obtainium, add this
+project's GitHub page and tap install. It finds new versions the same way. This needs a published release, and there is none yet.
+
+**With a computer and a USB cable.** Open Mudita Center 3.1.0 or later, go to
+Manage Files > App installers, add the app file (APK), click it and accept the warning ([Mudita's steps](https://support.mudita.com/en/support/solutions/articles/77000595285-installing-third-party-apps-via-mudita-center)).
+Do the same for each new version.
+
+**Do not put a test build on a phone you will use.** Android does not update an app with one signed by another key, so the test build would have to be
+removed before a release could go on, and changes it has not sent are lost with it.
+
+Nobody has tried InkLists itself on a real Kompakt yet: it is tested on an Android 12 emulator with the same screen size.
 
 ## Good to know
 
@@ -34,4 +41,4 @@ Kompakt yet: it is tested on an Android 12 emulator with the same screen size.
 - It is always black on white, also when the phone is set to dark.
 - Nothing is sent while the app is closed. Unsent changes are kept and go the next time it is opened with a signal.
 - Inviting people and signing out other devices are done in the web app.
-- There is no release key yet, so only test builds. An app signed with one key cannot be updated by an app signed with another.
+- There is no release key yet, so only test builds.
