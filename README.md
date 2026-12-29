@@ -14,7 +14,7 @@ Everyone on a server sees every list on it, so run one per household.
 ## Install
 
 You need a server with Ubuntu 24.04, PHP 8.3 (`php8.3-fpm php8.3-sqlite3 php8.3-mbstring`), Python 3, and
-[Caddy](https://caddyserver.com) already serving at least one site from `/etc/caddy/Caddyfile`. That is the only setup tested.
+[Caddy](https://caddyserver.com) (a recent version; tested with 2.11) already serving at least one site from `/etc/caddy/Caddyfile`. That is the only setup tested.
 
 1. Point a DNS record, such as `lists.example.com`, at the server.
 2. On your computer, in a clone of this repo: `bash deploy/pack.sh` makes `build/inklists-package.tar.gz`. Copy it to the server.

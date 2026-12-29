@@ -50,9 +50,10 @@ unblock() { [[ ! -d $db ]] || rmdir -- $db; }
 put_back() {
     [[ -f $stopped ]] || return 0
     unblock || return 1
-    if [[ -f $db ]]; then echo "install: also keeping the other copy of the lists: $var/private/unused-$stamp.sqlite" >&2; fi
-    if [[ -f $db && $1 == yes ]]; then move $stopped "$var/private/unused-$stamp.sqlite"
-    else { [[ ! -f $db ]] || move $db "$var/private/unused-$stamp.sqlite"; } && move $stopped $db; fi
+    local aside; aside=$var/private/unused-$stamp-$(date +%N).sqlite
+    if [[ -f $db ]]; then echo "install: also keeping the other copy of the lists: $aside" >&2; fi
+    if [[ -f $db && $1 == yes ]]; then move $stopped "$aside"
+    else { [[ ! -f $db ]] || move $db "$aside"; } && move $stopped $db; fi
 }
 in_use() { [[ -n $old && -f $db ]] && opens "$old" $db && echo yes || echo no; }
 # An upgrade that was cut off (power, kill -9) may have left the lists set aside. A live file that the release in use
@@ -112,13 +113,13 @@ systemctl reload-or-restart php8.3-fpm
 for i in 1 2 3 4 5 6 7 8 9 10; do [[ ! -S /run/php/inklists.sock ]] || break; sleep 1; done
 python3 -I "$rel/deploy/fpm-check.py" "$rel/public"
 trap '' HUP INT TERM
+[[ -z $old || $old == "$rel" ]] || echo "$old" > $srv/previous    # first, so a power cut cannot lose it
 ln -sfnT "$rel" $srv/current
 trap - ERR
 sync -f $var
 drop $stopped                                  # $before is a checked copy of it
 trap - HUP INT TERM
 [[ -z $pool_was ]] || rm -f "$pool_was"
-[[ -z $old || $old == "$rel" ]] || echo "$old" > $srv/previous
 
 install -m 0755 "$rel/deploy/inklists-admin" /usr/local/sbin/inklists-admin
 install -m 0644 "$rel/deploy/logrotate.conf" /etc/logrotate.d/inklists

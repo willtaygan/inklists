@@ -50,7 +50,7 @@ trap 'exit 1' HUP INT TERM
 err=$(mktemp)
 back=$(mktemp /etc/caddy/.inklists-back.XXXXXX)
 cp -p -- $live "$back"
-cmp -s -- $live "$back"
+cmp -s -- $live "$back" || fail 'the Caddyfile changed while it was being copied; nothing changed. Try again.'
 
 python3 -I - "$op" "$back" caddy-block.txt "$new" "$host" <<'PY'
 import sys
@@ -91,14 +91,14 @@ fi
 chown --reference=$live "$new"
 chmod --reference=$live "$new"
 adapt() { runuser -u caddy -- env HOME=/var/lib/caddy caddy adapt --config "$1" --adapter caddyfile "${@:2}" 2>"$err"; }
-adapt "$new" --validate >/dev/null || { cat "$err" >&2; by_hand 'Caddy rejected the new file; nothing changed.'; }
+adapt "$new" --validate >/dev/null || { cat "$err" >&2; fail "$(caddy version | cut -d' ' -f1) rejected the new file, for the reason above; nothing changed. An older Caddy may need an upgrade."; }
 
 # The reload would also bring in edits that someone made to the file but did not load yet. Those are theirs to load.
 was=$(adapt "$back") || { cat "$err" >&2; fail 'Caddy cannot read the present file; nothing changed.'; }
 admin=$(python3 -I -c 'import json, sys; print((json.load(sys.stdin) or {}).get("admin", {}).get("listen", "localhost:2019"))' <<<"$was")
 if ! running=$(curl -sf --max-time 10 "http://$admin/config/"); then echo 'Note: could not ask Caddy whether it already runs the present Caddyfile.'
 elif ! python3 -I -c 'import json, sys; a, b = map(json.loads, sys.stdin.read().split("\0")); sys.exit(a != b)' < <(printf '%s\0%s' "$was" "$running"); then
-    fail 'the Caddyfile has changes that Caddy is not running yet. Reload Caddy, check your sites, then try again. Nothing changed.'
+    by_hand 'Caddy is not running what is in the Caddyfile, so a reload would change more than InkLists; nothing changed. If someone edited the file, load those edits, check your sites and try again. If imported files use values only the Caddy service knows, or sites were set up another way:'
 fi
 
 # Every site Caddy serves now, as "scheme name", or "- name" for what cannot be asked from here.

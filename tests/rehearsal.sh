@@ -44,7 +44,7 @@ no 'so is one that uses values from the environment' 'only the Caddy service kno
 cp -p "$w/cf" $cf
 out=$(bash "$go" "${answers[@]}" 2>&1); inv=${out##*#invite=}
 printf '127.0.0.1 localhost\n%s lists.home.test\n' "$(ip -o -4 addr show eth0 | awk '{sub("/.*","",$4);print $4}')" > /etc/hosts
-ok 'an address behind a router gets a note, not a refusal' $([[ $out == *'normal behind a router'* ]] && echo 1 || echo 0) "$out"
+ok 'an address behind a router gets a note, not a refusal' $([[ $out == *'Note: '*'normal behind a router'*'Done (add)'* ]] && echo 1 || echo 0) "$out"
 ok 'sites written in every usual way are checked' $([[ $out == *'The 6 existing sites'* ]] && echo 1 || echo 0) "$out"
 ok 'and one it cannot check is named' $([[ $out == *'odd.home.test on :8443'* ]] && echo 1 || echo 0) "$out"
 ok 'go-live works in one command and prints an invite' $([[ $out == *'answer exactly as before'* && ${#inv} == 48 ]] && echo 1 || echo 0) "$out"
@@ -154,10 +154,13 @@ done
 umount /etc/caddy; same '…and the real one still in place' "$(h $cf)" "$c"
 # The Caddyfile is other people's too.
 f=/srv/inklists/current/deploy/caddy-site.sh; cp -p $cf "$w/cf2"
-bash $f remove >/tmp/o 2>&1 & p=$!; until cmp -s $cf /etc/caddy/.inklists-back.* 2>/dev/null || ! kill -0 $p 2>/dev/null; do :; done; echo '# added by someone else' >> $cf; wait $p
+bash $f remove >/tmp/o 2>&1 & p=$!; until [[ -s $(compgen -G '/etc/caddy/.inklists-new.*') ]] || ! kill -0 $p 2>/dev/null; do :; done; echo '# added by someone else' >> $cf; wait $p
 same 'an edit that someone makes meanwhile is kept' "$? $(tail -1 $cf) $(grep -c '>>> inklists' $cf)" '1 # added by someone else 1'
-cp -p "$w/cf2" $cf; printf 'five.home.test {\n\trespond "five"\n}\n' >> $cf
-no 'edits that Caddy does not run yet are not put live' 'not running yet' bash $f remove; ok '…and stay in the file' $(grep -c five.home.test $cf)
+cp -p "$w/cf2" $cf; systemctl reload caddy; c=$(h $cf)
+bash $f remove >/tmp/o 2>&1 & p=$!; while [[ $(h $cf) == "$c" ]] && kill -0 $p 2>/dev/null; do :; done; echo '# added even later' >> $cf; kill -HUP $p; wait $p
+same '…and one made just after the swap survives the undo' "$? $(tail -1 $cf) $(grep -c 'left as they made it' /tmp/o)" '1 # added even later 1'
+cp -p "$w/cf2" $cf; systemctl reload caddy; printf 'five.home.test {\n\trespond "five"\n}\n' >> $cf
+no 'edits that Caddy does not run yet are not put live' 'not running what is in the Caddyfile' bash $f remove; ok '…and stay in the file' $(grep -c five.home.test $cf)
 # A block pasted by hand, with no empty line around it.
 python3 -I - $cf "$w/cf2" "$w/want" <<'PY'
 import sys

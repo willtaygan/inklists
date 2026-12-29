@@ -20,7 +20,7 @@ http://plain.home.test {
 	respond "plain"
 }
 
-private.home.test {
+private.other.test {
 	tls {
 		issuer internal {
 			ca other
