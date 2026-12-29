@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import org.inklists.core.Change
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -157,6 +158,15 @@ class JourneyTest {
         press("Bring back"); see("“Beach picnic” is back among your lists."); gone("This list is archived."); back(); see("No archived lists."); back(); see("New list")
         press("Beach picnic"); listSettings(); press("Archive list"); see("New list"); press("Archived lists"); press("Beach picnic"); listSettings(); see("Puts it among your lists again."); press("Bring back from archive"); see("“Beach picnic” is back among your lists."); onList(); back(); back()
         press("Beach picnic"); onList(); press("Show"); ticked("Cups", true); back(); phone.onNodeWithText("Archived lists").assertDoesNotExist(); sent()
+        // Archived by someone else, just as a finger comes down: the button that brings it back is suddenly there, and must not be pressed.
+        val app = phone.activity.application as InkLists; fun beach() = app.store.view.value.lists.values.first { it.name == "Beach picnic" }
+        fun archivedUnder(spot: androidx.compose.ui.geometry.Offset) {
+            phone.runOnUiThread { app.edit(null, listOf(Change("list", beach().id, mapOf("archived" to kotlinx.serialization.json.JsonPrimitive(true))))) }
+            see("Bring back"); phone.onRoot().performTouchInput { click(spot) }; Thread.sleep(500); assertTrue("a stray tap brought the list back", beach().archived)
+            press(if (phone.onAllNodes(hasText("Bring back") and hasClickAction()).fetchSemanticsNodes().isEmpty()) "Bring back from archive" else "Bring back"); phone.waitUntil(20_000) { !beach().archived }
+        }
+        press("Beach picnic"); addItems("Napkins"); settle(); archivedUnder(phone.onNodeWithContentDescription("Edit Napkins").fetchSemanticsNode().boundsInRoot.center)
+        onList(); listSettings(); settle(); archivedUnder(phone.onNode(hasText("Archive list") and hasClickAction()).fetchSemanticsNode().boundsInRoot.center); onList(); tick("Napkins"); ticked("Napkins", true); back(); sent()
         press("Settings"); see("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone."); phone.onNodeWithText("Archived lists").assertDoesNotExist(); back(); see("New list")
     }
     private fun see(a: String, or: String) = phone.waitUntil(20_000) { listOf(a, or).any { phone.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() } }

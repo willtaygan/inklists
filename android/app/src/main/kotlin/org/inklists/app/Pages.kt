@@ -220,7 +220,8 @@ private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, befo
 fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
     val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Status(app, view); Words("This list is not on this phone. It may be new, or no longer shared with you.") }
     val (completed, open) = remember(view) { view.items.values.filter { it.list == id && !it.deleted }.sortedWith(byAge).partition { it.done } }
-    Page(list.name, onBack = nav::back, scroll = false, buttons = {
+    // Someone else can archive it or bring it back: Bring back must not come under a finger on its way to a pencil.
+    Page(list.name, onBack = nav::back, scroll = false, changes = list.archived, buttons = {
         OtherButton(if (app.refreshing) "Loading…" else "Refresh", app::refresh)
         // Keeps its place when there is nothing to undo, so the other two never move.
         if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
@@ -325,7 +326,7 @@ fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
         if (list.archived) { nav.homeFrom(here); app.notice = "“${list.name}” is now under Archived lists." } else { nav.backFrom(here); app.notice = broughtBack(list) }
     }
     val all = list.shared != "me" // archived for one is archived for all who see it
-    Page("List settings", onBack = nav::back) {
+    Page("List settings", onBack = nav::back, changes = list.archived) {
         Notice(app.notice)
         Words(list.name, bold = true)
         HorizontalLine()
