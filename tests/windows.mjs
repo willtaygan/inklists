@@ -1,9 +1,9 @@
 // Two windows of one browser, and answers that come after the person has gone on to another page.
 import { webkit, devices } from 'playwright';
-import { startServer, person, admin, inviteOf, call, check, finish, id } from './lib.mjs';
+import { startServer, person, admin, inviteOf, call, check, finish, id, unhurried } from './lib.mjs';
 
 const s = await startServer(), errors = [], asked = [];
-const browser = await webkit.launch().catch(async e => { await s.stop(); throw e; });
+const browser = await webkit.launch().then(unhurried).catch(async e => { await s.stop(); throw e; });
 const job = async (name, work) => { try { await work(); check(name, true); } catch (e) { check(name, false, String(e.stack).slice(0, 500)); } };
 const must = (ok, why) => { if (!ok) throw new Error(why); };
 try {

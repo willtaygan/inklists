@@ -1,7 +1,7 @@
 // How it looks and feels under a finger: the highlight, the arrows, the blue, and every text size an iPhone can be set to.
 import { mkdirSync, readFileSync } from 'node:fs';
 import { webkit, chromium, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, unhurried } from './lib.mjs';
 
 const s = await startServer(), errors = [], shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const browsers = [];
@@ -9,7 +9,7 @@ const css = readFileSync(`${root}/public/static/app.css`, 'utf8');
 // The part only an iPhone uses, with the size it would give there: 14 is its smallest, 17 what it starts with, 53 its largest.
 const iphone = px => (css.match(/@supports \(font: -apple-system-body\)[^{]*\{([\s\S]*?\n)\}/)?.[1] ?? '').replace('font: -apple-system-body', `font-size: ${px}px`);
 try {
-  for (const [kind, options] of [[webkit], [chromium, { channel: 'msedge' }]]) browsers.push(await kind.launch(options)); // one by one: the first is closed if the second fails
+  for (const [kind, options] of [[webkit], [chromium, { channel: 'msedge' }]]) browsers.push(await kind.launch(options).then(unhurried)); // one by one: the first is closed if the second fails
   const open = async (browser, name, options) => {
     const p = await (await browser.newContext({ baseURL: s.url, bypassCSP: true, serviceWorkers: 'block', colorScheme: 'light', ...options })).newPage();
     p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e))); p.on('dialog', d => d.accept());

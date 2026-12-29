@@ -1,11 +1,11 @@
 // Who sees a list: with the phone code the app really uses against the real server code, then on the real screens.
 import { mkdirSync } from 'node:fs';
 import { webkit, chromium, devices } from 'playwright';
-import { startServer, person, call, check, finish, id, root, runPhp, admin, inviteOf } from './lib.mjs';
+import { startServer, person, call, check, finish, id, root, runPhp, admin, inviteOf, unhurried } from './lib.mjs';
 import { Store, MemoryStorage } from '../public/static/core.js';
 
 const s = await startServer(), errors = [], shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
-const [safari, edge] = await Promise.all([webkit.launch(), chromium.launch({ channel: 'msedge' })]);
+const [safari, edge] = await Promise.all([webkit.launch().then(unhurried), chromium.launch({ channel: 'msedge' }).then(unhurried)]);
 try {
   const names = ['Ann', 'Ben', 'Cat'], tokens = {}, who = {};
   for (const n of names) { tokens[n] = await person(s, n, n === 'Ann'); who[n] = (await call(s, 'sync', {}, tokens[n])).me.id; }

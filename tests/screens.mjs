@@ -1,11 +1,11 @@
 // The real screens in Safari's engine at iPhone size: two family members' phones side by side.
 import { mkdirSync, renameSync } from 'node:fs';
 import { webkit, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root, runPhp, shareNew } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, runPhp, shareNew, unhurried } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer();
-const browser = await webkit.launch();
+const browser = await webkit.launch().then(unhurried);
 const errors = [], asked = [];
 let answer = true; // to the browser's own yes/no boxes
 try {

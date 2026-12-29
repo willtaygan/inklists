@@ -1,10 +1,10 @@
 // The same web app in Edge at laptop size, using only the keyboard where people do.
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, unhurried } from './lib.mjs';
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer(), errors = [];
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await chromium.launch({ channel: 'msedge' }).then(unhurried);
 try {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, baseURL: s.url })).newPage();
   page.setDefaultTimeout(9000); page.on('pageerror', e => errors.push(String(e)));
