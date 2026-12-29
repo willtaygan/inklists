@@ -4,7 +4,7 @@ import { webkit, chromium, devices } from 'playwright';
 import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
 
 const s = await startServer(), errors = [], asked = [], shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
-const [safari, edge] = await Promise.all([webkit.launch(), chromium.launch({ channel: 'msedge' })]);
+const [safari, edge] = await Promise.all([webkit.launch(), chromium.launch({ channel: 'msedge' })]).catch(async e => { await s.stop(); throw e; });
 let yes = true;
 const iphone = { ...devices['iPhone 15'], colorScheme: 'light' };
 const open = async (browser, url, options) => {
@@ -79,6 +79,9 @@ try {
     await press(ann, 'List settings'); await press(ann, 'Restore removed items'); await says(ann, 'Milk'); await press(ann, 'Restore Milk'); await says(ann, 'Restored');
     await press(ann, 'Back to list'); await says(ann, 'Completed (1)');
     await press(ann, 'List settings'); await press(ann, 'Archive list'); await says(ann, 'Archived Groceries'); await press(ann, 'Undo'); await press(ann, /^Groceries/);
+    // Leaving for the lists while it is still being archived must not lose the message and its Undo.
+    await press(ann, 'List settings'); await ann.evaluate(() => { [...document.querySelectorAll('dialog button')].find(b => b.textContent.startsWith('Archive list')).click(); location.hash = '#/'; });
+    await says(ann, 'Archived Groceries'); await press(ann, 'Undo'); await press(ann, /^Groceries/);
     await press(ann, 'List settings'); await press(ann, 'Archive list'); await press(ann, 'Archived lists'); await press(ann, /^Groceries/); await says(ann, 'This list is archived.');
     await press(ann, 'List settings'); await press(ann, 'Bring back from archive'); await says(ann, 'Brought back from archive');
     must(!await ann.getByText('This list is archived.').isVisible(), 'it still says archived');

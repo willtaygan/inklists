@@ -143,6 +143,7 @@ function say(message, undo) {
 }
 /** Go to another screen and say there what was done. Must come after go() has drawn it. */
 function goAndSay(to, message, undo) {
+  if ((location.hash || '#/') === to) return say(message, undo); // already there: no hashchange will come
   addEventListener('hashchange', () => say(message, undo), { once: true });
   location.hash = to;
 }

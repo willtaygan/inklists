@@ -5,7 +5,7 @@ namespace InkLists;
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
-const APP_VERSION = 1; // raise when phones must fetch new screens; also names the offline copy (sw.js)
+const APP_VERSION = 1; // sent as `app` in every sync reply; no client uses it (the offline copy is named by sw.js from a hash of the files)
 const SCREENS = [
     '/' => ['app.html', 'text/html; charset=utf-8'],
     '/app.js' => ['app.js', 'text/javascript; charset=utf-8'],
