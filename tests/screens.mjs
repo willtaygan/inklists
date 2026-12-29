@@ -129,6 +129,7 @@ try {
     await ticked(robin, 'Eggs');
   });
   await robin.evaluate(() => { window.net = 'ok'; window.held.slice(1).forEach(go => go()); });
+  await alex.locator('ul[aria-label=Completed] [aria-label=Eggs]').waitFor(); // it has moved there
   await item(alex, 'Eggs').click(); await ticked(alex, 'Eggs', false); await ticked(robin, 'Eggs', false);
 
   // Without a signal
