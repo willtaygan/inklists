@@ -9,6 +9,7 @@ tar -xzf caddy.tar.gz -C /usr/bin caddy
 useradd -r -d /var/lib/caddy -s /usr/sbin/nologin caddy; useradd -m keeper
 install -d -m 750 -o caddy -g caddy /var/lib/caddy; install -d -o caddy -g caddy /var/log/caddy; install -d /etc/caddy
 cp "$2" /etc/caddy/Caddyfile
+install -d /etc/caddy/sites; printf 'four.home.test {\n\trespond "four"\n}\n' > /etc/caddy/sites/four.caddy
 cat > /etc/systemd/system/caddy.service <<'U'
 [Service]
 Type=notify

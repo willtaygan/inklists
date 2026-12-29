@@ -20,8 +20,10 @@ if [[ $# -gt 0 || ! -e $conf ]]; then
         fail "$conf has different answers; change or delete it first. Nothing was changed."
     fi
 fi
+has_block() { grep -q '^# >>> inklists' /etc/caddy/Caddyfile; }
+has_block || bash "$here/caddy-site.sh" check
 bash "$here/install.sh"
-if grep -q '^# >>> inklists' /etc/caddy/Caddyfile; then echo 'The website address is already set up.'; else bash "$here/caddy-site.sh" add; fi
+if has_block; then echo 'The website address is already set up.'; else bash "$here/caddy-site.sh" add; fi
 if [[ $(inklists-admin people) == '[]' ]]; then
     [[ $# -ge 2 ]] || fail 'nobody can sign in yet. Run:  sudo inklists-admin add-person NAME --admin'
     echo; echo 'Your invite link. It works once, for 7 days:'

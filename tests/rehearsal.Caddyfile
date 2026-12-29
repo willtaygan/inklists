@@ -7,6 +7,16 @@ one.home.test {
 	respond "one"
 }
 
-two.home.test {
+two.home.test, three.home.test {
 	respond "sign in" 401
 }
+
+http://plain.home.test {
+	respond "plain"
+}
+
+odd.home.test:8443 {
+	respond "odd"
+}
+
+import sites/*.caddy

@@ -37,9 +37,16 @@ no 'a damaged package is refused' 'does not match its checksums' bash "$w/damage
 no 'without a DNS record the website step stops' 'no DNS record yet' bash "$go" "${answers[@]}"
 same '…and Caddy is untouched' "$(h $cf)" "$first"
 echo '203.0.113.9 lists.home.test' >> /etc/hosts
-no 'a DNS record for another server stops it too' 'which is not this server' bash "$go" "${answers[@]}"
-printf '127.0.0.1 localhost\n%s lists.home.test\n' "$(ip -o -4 addr show eth0 | awk '{sub("/.*","",$4);print $4}')" > /etc/hosts
+cp -p $cf "$w/cf"; mv $cf /etc/caddy/elsewhere; ln -s elsewhere $cf
+no 'a linked Caddyfile is left alone, and the block is shown' 'lists.home.test {' bash "$go" "${answers[@]}"; ok '…and stays a link' $([[ -L $cf ]] && echo 1 || echo 0)
+rm $cf; mv /etc/caddy/elsewhere $cf; printf '{$NAME} {\n}\n' >> $cf
+no 'so is one that uses values from the environment' 'only the Caddy service knows' bash "$go" "${answers[@]}"
+cp -p "$w/cf" $cf
 out=$(bash "$go" "${answers[@]}" 2>&1); inv=${out##*#invite=}
+printf '127.0.0.1 localhost\n%s lists.home.test\n' "$(ip -o -4 addr show eth0 | awk '{sub("/.*","",$4);print $4}')" > /etc/hosts
+ok 'an address behind a router gets a note, not a refusal' $([[ $out == *'normal behind a router'* ]] && echo 1 || echo 0) "$out"
+ok 'sites written in every usual way are checked' $([[ $out == *'The 5 existing sites'* ]] && echo 1 || echo 0) "$out"
+ok 'and one it cannot check is named' $([[ $out == *'odd.home.test on :8443'* ]] && echo 1 || echo 0) "$out"
 ok 'go-live works in one command and prints an invite' $([[ $out == *'answer exactly as before'* && ${#inv} == 48 ]] && echo 1 || echo 0) "$out"
 same 'Caddy was reloaded, not restarted' "$(systemctl show -p MainPID --value caddy)" "$caddy_pid"
 
@@ -82,6 +89,31 @@ unpack grow; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/grow/migrations
 t 'an upgrade that changes the database' bash "$w/grow/deploy/install.sh"; same '…keeps everything' "$(count)" 41
 no 'rolling back past it is refused, so no edits are lost' 'nothing was changed' bash /srv/inklists/current/deploy/rollback.sh
 
+# The worst moments. Phones keep saving all the while; an edit answered "applied" must still be there afterwards.
+upg() { unpack "$1"; printf '%s\n' "$2" > "$w/$1/migrations/003_$1.sql"; seal "$1" "$(fake "$3")"; }
+cp_mig() { cp "$w/grow/migrations/002_extra.sql" "$w/$1/migrations/"; seal "$1" "$(cat "$w/$1/COMMIT")"; }
+start=$(count)
+writer() { local i=0; while [[ ! -e $w/stop ]]; do i=$((i+1)); post sync "{\"now\":$(now),\"ops\":[$(item "w$1-$i")]}" "$T" | grep -c '"applied"'; done > "$w/w$1"; }
+for i in 1 2 3; do writer $i & done
+upg late 'CREATE TABLE late (x INTEGER) STRICT;' f; cp_mig late; sed -i 's/<title>InkLists/<title>Other/' "$w/late/public/static/app.html"; seal late "$(fake f)"
+no 'a release that works but fails its last check, while phones save' 'previous state is back' bash "$w/late/deploy/install.sh"
+upg live 'CREATE TABLE live (x INTEGER CHECK (x = 0)) STRICT; INSERT INTO live SELECT count(*) FROM devices;' 1; cp_mig live
+no 'a database upgrade that fails only on the real lists' 'previous state is back' bash "$w/live/deploy/install.sh"
+upg slow "CREATE TABLE slow (x INTEGER) STRICT; INSERT INTO slow WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < 4000000) SELECT count(*) FROM n;" 2; cp_mig slow
+D=/var/lib/inklists/data
+cut_off() { bash "$w/slow/deploy/install.sh" >/tmp/o 2>&1 & local p=$!; until [[ -e $D/stopped.sqlite ]]; do sleep .01; done; sleep "$2"; kill -"$1" $p; wait $p; true; }
+cut_off HUP 0; ok 'a dropped connection during the upgrade is undone' $([[ ! -e $D/stopped.sqlite && -e $D/lists.sqlite ]] && echo 1 || echo 0) "$(tail -3 /tmp/o)"
+cut_off TERM .4; ok 'so is being stopped later on' $([[ ! -e $D/stopped.sqlite && -e $D/lists.sqlite ]] && echo 1 || echo 0) "$(tail -3 /tmp/o)"
+cut_off KILL 0; sleep 2; ok 'after a power cut the lists are set aside' $([[ -e $D/stopped.sqlite ]] && echo 1 || echo 0) "$(ls $D)"
+t '…and installing again finds them and finishes' bash "$w/slow/deploy/install.sh"
+touch "$w/stop"; wait
+same 'every edit a phone was told was saved is there' "$(count)" "$((start + $(cat "$w"/w[123] | awk '{s+=$1}END{print s}')))"
+ok '…and plenty were saved meanwhile' $(( $(count) > start + 20 )) "$(count)"
+same 'nobody was signed out' "$(post sync '{}' "$T" | field "['ok']")" True
+c=$(h $cf); bash /srv/inklists/current/deploy/caddy-site.sh remove >/tmp/o 2>&1 & p=$!; while [[ $(h $cf) == "$c" ]] && kill -0 $p 2>/dev/null; do :; done; kill -HUP $p; wait $p
+same 'a dropped connection during the website step is undone' "$? $(h $cf) $(curl -s -o /dev/null -w '%{http_code}' $site/)" "1 $c 200"
+systemctl start inklists-nightly; N=$(count); echo "$N" > /root/count; echo "$go" > /root/go
+
 # Family-size load: 8 open phones, each checking every 3 seconds, for 15 seconds.
 python3 - "$site" "$T" > "$w/load" <<'PY'
 import json, ssl, sys, threading, time, urllib.request
@@ -104,7 +136,7 @@ mkdir "$w/lost"; mv $db* "$w/lost/"
 same 'with no database it says unavailable' "$(post sync '{}' "$T" | field "['error']")" unavailable
 t 'restoring the copy' inklists-admin restore /var/lib/inklists/data/copy.sqlite
 inv=$(inklists-admin invite Alex); inv=${inv##*=}
-T=$(post invite/accept "{\"invite\":\"$inv\",\"password\":\"rehearsal-new\",\"kind\":\"app\",\"device\":\"app\"}" | field "['token']"); same 'a new invite opens the restored lists' "$(count)" 41
-log=$(grep -v -E 'syntax error|does not exist' /var/lib/inklists/data/error.log); same 'PHP logged only the faults made on purpose' "$log" ''
+T=$(post invite/accept "{\"invite\":\"$inv\",\"password\":\"rehearsal-new\",\"kind\":\"app\",\"device\":\"app\"}" | field "['token']"); same 'a new invite opens the restored lists' "$(count)" "$N"
+log=$(grep -v -E 'syntax error|does not exist|does not match this release' /var/lib/inklists/data/error.log); same 'PHP logged only the faults made on purpose' "$log" ''
 echo "$T" > /root/token
 echo "part 1: $P passed, $F failed"; [[ $F == 0 ]]

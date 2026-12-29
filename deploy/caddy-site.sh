@@ -1,27 +1,51 @@
 #!/usr/bin/env bash
-# Adds or removes ONLY the marked inklists block in the Caddyfile:  sudo bash caddy-site.sh add|remove
+# Adds or removes ONLY the marked inklists block in the Caddyfile:  sudo bash caddy-site.sh add|remove|check
 # Validates first, keeps a copy of the file it replaces, and puts that copy back if any existing site
-# answers differently afterwards.
+# answers differently afterwards, or if it is interrupted. "check" only says whether this Caddyfile is one it can change.
 set -euo pipefail
 fail() { echo "caddy-site: $*" >&2; exit 1; }
 (( EUID == 0 )) || fail 'run with sudo.'
 op=${1:-}
-[[ $op == add || $op == remove ]] || fail 'usage: caddy-site.sh add|remove'
+[[ $op == add || $op == remove || $op == check ]] || fail 'usage: caddy-site.sh add|remove|check'
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 live=/etc/caddy/Caddyfile
 host=$(sed -n 's/^host=//p' /etc/inklists.conf)
 [[ -n $host ]] || fail 'no address in /etc/inklists.conf; run go-live.sh.'
+by_hand() {
+    echo "caddy-site: $1" >&2
+    if [[ $op == remove ]]; then echo 'Delete the block between "# >>> inklists" and "# <<< inklists" yourself, and reload Caddy.' >&2
+    else { echo 'Add this block yourself, with both marker lines, reload Caddy, and run go-live.sh again:'; echo; sed "s/SITE_HOST/$host/" caddy-block.txt; } >&2; fi
+    exit 1
+}
+[[ ! -L $live ]] || by_hand "$live is a link to a file kept somewhere else, so this script leaves it alone."
+if grep -qE '\{(\$|env\.)' $live; then by_hand "$live uses values that only the Caddy service knows, so it cannot be checked from here."; fi
+[[ $op != check ]] || exit 0
 copies=/var/lib/inklists-caddy
 exec 9>/run/lock/inklists-caddy.lock
 flock -n 9 || fail 'already running.'
 systemctl is-active -q caddy || fail 'Caddy is not running; stopping.'
-work=$(mktemp -d)
-new=
-cleanup() { rm -f -- "$work/new" "$work/err"; rmdir -- "$work"; [[ -z $new ]] || rm -f -- "$new"; }
+# Both files are made here first, beside the live one: swapping and swapping back then need no disk space.
+new=$(mktemp /etc/caddy/.inklists-new.XXXXXX); back=; err=; swapped=0
+cleanup() {
+    local code=$?
+    set +e; trap '' HUP INT TERM PIPE
+    if (( swapped )); then
+        echo 'Putting the previous Caddyfile back.' >&2
+        if mv -T -- "$back" $live && systemctl reload caddy; then
+            sleep 1
+            if [[ $(answers) == "$before" ]]; then echo 'caddy-site: the change did not work, so the previous Caddyfile is back. The existing sites answer as before.' >&2
+            else echo 'caddy-site: the old file is back but a site still answers differently. Check now: systemctl status caddy' >&2; fi
+        else echo "caddy-site: Caddy did not reload the old file ($copy). Check now: systemctl status caddy" >&2; fi
+        code=1
+    fi
+    rm -f -- "$new" ${back:+"$back"} ${err:+"$err"}
+    exit $code
+}
 trap cleanup EXIT
-chmod 755 "$work"
+trap 'exit 1' HUP INT TERM
+err=$(mktemp)
 
-python3 -I - "$op" $live caddy-block.txt "$work/new" "$host" <<'PY'
+python3 -I - "$op" $live caddy-block.txt "$new" "$host" <<'PY'
 import sys
 op, live, block_file, out, host = sys.argv[1:]
 def read(p):
@@ -50,57 +74,62 @@ if [[ $op == add ]]; then
     found=$(getent ahosts $host | awk '{print $1}' | sort -u) || true
     [[ -n $found ]] || fail "$host has no DNS record yet; nothing changed."
     for a in $found; do
-        grep -qxF -- "$a" <<<"$ours" || fail "$host points at $a, which is not this server; nothing changed."
+        grep -qxF -- "$a" <<<"$ours" || echo "Note: $host points at $a, which is not an address of this machine. That is normal behind a router or at some cloud hosts; if it is a mistake, the next step fails and is undone."
     done
 fi
-chmod 644 "$work/new"
-runuser -u caddy -- env HOME=/var/lib/caddy caddy adapt --config "$work/new" --adapter caddyfile --validate >/dev/null 2>"$work/err" \
-    || { cat "$work/err" >&2; fail 'Caddy rejected the new file; nothing changed.'; }
+chown --reference=$live "$new"
+chmod --reference=$live "$new"
+adapt() { runuser -u caddy -- env HOME=/var/lib/caddy caddy adapt --config "$1" --adapter caddyfile "${@:2}" 2>"$err"; }
+adapt "$new" --validate >/dev/null || { cat "$err" >&2; by_hand 'Caddy rejected the new file; nothing changed.'; }
 
-mapfile -t sites < <(sed -nE 's/^([a-z0-9.-]+\.[a-z]+) \{$/\1/p' $live | grep -vxF $host)
-(( ${#sites[@]} > 0 )) || fail 'could not list the existing sites; nothing changed.'
-answers() {
-    local s
-    for s in "${sites[@]}"; do
-        printf '%s %s\n' "$s" "$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' --resolve "$s:443:127.0.0.1" "https://$s/" || true)"
-    done
-}
+# Every site Caddy serves now, as "scheme name", or "- name" for what cannot be asked from here.
+listed=$(adapt $live | python3 -I -c '
+import json, sys
+seen = {}
+for server in ((json.load(sys.stdin) or {}).get("apps", {}).get("http", {}).get("servers", {}) or {}).values():
+    schemes = [{":443": "https", ":80": "http"}.get(a) for a in server.get("listen", [])]
+    for route in server.get("routes", []):
+        for host in [h for m in route.get("match", [{}]) for h in m.get("host", ["(any name)"])]:
+            plain = host.replace("-", "").replace(".", "").isalnum() and host.isascii()
+            for scheme, address in zip(schemes, server.get("listen", [])):
+                seen[f"{scheme} {host}" if scheme and plain else f"- {host} on {address}"] = 1
+print("\n".join(seen))') || { cat "$err" >&2; fail 'could not list the existing sites; nothing changed.'; }
+sites=(); skipped=()
+answer() { curl -s -o /dev/null --max-time 10 -w '%{http_code}' --resolve "$2:443:127.0.0.1" --resolve "$2:80:127.0.0.1" "$1://$2/" || true; }
+while read -r scheme name; do
+    [[ -n $scheme && $name != "$host" ]] || continue
+    if [[ $scheme == - ]]; then skipped+=("$name")
+    elif [[ $(answer "$scheme" "$name") == 000 ]]; then skipped+=("$name (it did not answer before either)")
+    else sites+=("$scheme $name"); fi
+done <<<"$listed"
+answers() { local s; for s in "${sites[@]}"; do printf '%s %s\n' "$s" "$(answer ${s% *} ${s#* })"; done; }
 before=$(answers)
-if grep -q ' 000$' <<<"$before"; then echo "$before" >&2; fail 'an existing site is already not answering; fix that first. Nothing changed.'; fi
 install -d -m 0700 $copies
 copy=$copies/Caddyfile.$(date -u +%Y%m%dT%H%M%SZ).before-$op
 cp -p -- $live "$copy"
+back=$(mktemp /etc/caddy/.inklists-back.XXXXXX)
+cp -p -- $live "$back"
+cmp -s -- $live "$back"
 
-put() {  # replace the live file in one step, keeping its owner and mode, then reload
-    new=$(mktemp /etc/caddy/.inklists.XXXXXX)
-    cat -- "$1" > "$new"
-    chown --reference="$copy" "$new"
-    chmod --reference="$copy" "$new"
-    mv -- "$new" $live
-    new=
-    systemctl reload caddy
-}
 ok() {  # the certificate for a new site can take a minute
     local after code end=$((SECONDS + ${CADDY_SITE_WAIT:-90}))
     while :; do
         after=$(answers)
-        code=$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' --resolve "$host:443:127.0.0.1" "https://$host/" || true)
+        code=$(answer https "$host")
         if [[ $after == "$before" ]]; then
             if [[ $op == add && $code == 200 ]] || [[ $op == remove && $code == 000 ]]; then return 0; fi
         fi
         (( SECONDS < end )) || break
         sleep 2
     done
-    printf 'before:\n%s\nafter:\n%s\n%s: %s\n' "$before" "$after" $host "$code" >&2
+    printf 'before:\n%s\nafter:\n%s\n%s: %s\n' "$before" "$after" "$host" "$code" >&2
     return 1
 }
-if put "$work/new" && ok; then
-    echo "Done ($op). The ${#sites[@]} existing sites answer exactly as before."
-    echo "Copy of the previous Caddyfile: $copy"
-    exit 0
-fi
-echo 'Putting the previous Caddyfile back.' >&2
-put "$copy" || fail 'Caddy did not reload the old file. Check now: systemctl status caddy'
-sleep 1
-[[ $(answers) == "$before" ]] || fail 'the old file is back but a site still answers differently. Check now: systemctl status caddy'
-fail 'the change did not work, so the previous Caddyfile is back. The existing sites answer as before.'
+swapped=1
+mv -T -- "$new" $live
+systemctl reload caddy
+ok
+swapped=0
+echo "Done ($op). The ${#sites[@]} existing sites that could be checked answer exactly as before."
+(( ${#skipped[@]} == 0 )) || printf 'Not checked, please look yourself: %s\n' "${skipped[@]}"
+echo "Copy of the previous Caddyfile: $copy"

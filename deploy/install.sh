@@ -30,48 +30,69 @@ if [[ ! -d $rel ]]; then
     chmod -R u=rwX,go=rX "$rel.part"
     mv -T "$rel.part" "$rel"
 fi
-admin() { INKLISTS_CODE=$rel INKLISTS_DB=${DBX:-$db} bash "$rel/deploy/inklists-admin" "$@"; }
-
 old=$(readlink $srv/current 2>/dev/null || true)
-before=
+at() { local db=$1; shift; INKLISTS_CODE=$rel INKLISTS_DB=$db bash "$rel/deploy/inklists-admin" "$@"; }
+opens() { [[ $(INKLISTS_CODE=$1 INKLISTS_DB=$2 bash "$rel/deploy/inklists-admin" version 2>/dev/null) == current ]]; }
+move() { local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" || return 1; done; }
+drop() { rm -f -- "$1" "$1-wal" "$1-shm" "$1.part" "$1.part-journal"; }
+stopped=$var/data/stopped.sqlite; next=$var/data/next.sqlite; trial=$var/data/trial.sqlite
+stamp=${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
+# An upgrade that was cut off (power, kill -9) may have left the lists set aside. If the release in use can open
+# the live file, that upgrade had finished; otherwise nobody could save anything to it, and the lists go back.
+if [[ -e $stopped ]]; then
+    if [[ -n $old && -e $db ]] && opens "$old" $db; then move $stopped "$var/private/left-$stamp.sqlite"
+    else [[ ! -e $db ]] || move $db "$var/private/unfinished-$stamp.sqlite"; move $stopped $db; fi
+fi
+before=$var/private/before-$stamp.sqlite; upgrade=0
 if [[ -e $db ]]; then
     # Try this release on a copy first, so a release that cannot open the database never goes live.
-    before=$var/private/before-${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ).sqlite
-    INKLISTS_CODE=${old:-$rel} bash "$rel/deploy/inklists-admin" copy "$before" >/dev/null
-    trial=$var/data/trial.sqlite
-    clean_trial() { rm -f -- $trial $trial-wal $trial-shm; }
-    clean_trial
-    DBX=$trial admin restore "$before" >/dev/null || { clean_trial; fail 'this release cannot open the current database; nothing was changed.'; }
-    clean_trial
+    at $db copy "$before" >/dev/null
+    drop $trial
+    at $trial restore "$before" >/dev/null || { drop $trial; fail 'this release cannot open the current database; nothing was changed.'; }
+    drop $trial
+    opens "$rel" "$before" || upgrade=1
 fi
 pool_was=; [[ ! -e $pool ]] || { pool_was=$(mktemp); cp -p $pool "$pool_was"; }
 
+# Nothing below is in use until the last step, the switch. So undoing never throws away a saved edit: while the
+# lists are being upgraded the site answers with an error, and phones keep their edits and send them again.
 undo() {
-    trap - ERR
-    echo 'install: that did not work. Putting things back.' >&2
+    [[ $BASHPID == "$$" ]] || exit 1
+    set +e; trap - ERR; trap '' HUP INT TERM PIPE
+    # With no $db yet, a $db-wal beside it still belongs to the lists set aside and holds the newest edits.
+    if [[ -e $stopped ]]; then [[ ! -e $db ]] || drop $db; move $stopped $db; fi
+    drop $next
     if [[ -n $pool_was ]]; then cp -p "$pool_was" $pool; else rm -f $pool; fi
-    if [[ -n $old ]]; then
-        ln -sfnT "$old" $srv/current
-        if [[ ${migrated:-0} == 1 ]]; then
-            for f in "$db" "$db-wal" "$db-shm"; do [[ ! -e $f ]] || mv -- "$f" "$f.failed-${commit:0:12}"; done
-            INKLISTS_CODE=$old bash "$rel/deploy/inklists-admin" restore "$before" >/dev/null || echo "install: restore $before by hand." >&2
-        fi
-    else
-        rm -f $srv/current
-    fi
     php-fpm8.3 -t 2>/dev/null && systemctl reload php8.3-fpm
-    fail 'the previous state is back.'
+    fail 'that did not work; the previous state is back.'
 }
-trap undo ERR
-[[ -n $before && $(INKLISTS_CODE=$rel INKLISTS_DB=$before bash "$rel/deploy/inklists-admin" version) == current ]] || migrated=1
-ln -sfnT "$rel" $srv/current
-admin migrate
+set -E
+trap undo ERR HUP INT TERM
+if (( upgrade )); then
+    systemctl stop inklists-nightly.service 2>/dev/null || true
+    mv -T -- $db $stopped                      # from here every new request is refused
+    pids=$(pgrep -u inklists -f '^php-fpm: pool inklists' || true)
+    for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done    # unanswered edits are sent again
+    for p in $pids; do for _ in {1..50}; do [[ -e /proc/$p ]] || break; sleep .1; done; [[ ! -e /proc/$p ]]; done
+    for s in -wal -shm; do [[ ! -e $db$s ]] || mv -T -- "$db$s" "$stopped$s"; done
+    at $stopped copy "$before" >/dev/null
+    drop $next
+    at $stopped copy $next >/dev/null
+    at $next migrate
+    move $next $db
+else
+    at $db migrate
+fi
 install -m 0644 "$rel/deploy/fpm-pool.conf" $pool
 php-fpm8.3 -t 2>/dev/null
-systemctl reload php8.3-fpm
+systemctl reload-or-restart php8.3-fpm
 for i in 1 2 3 4 5 6 7 8 9 10; do [[ ! -S /run/php/inklists.sock ]] || break; sleep 1; done
 python3 -I "$rel/deploy/fpm-check.py" "$rel/public"
+trap '' HUP INT TERM
+ln -sfnT "$rel" $srv/current
 trap - ERR
+drop $stopped                                  # $before is a checked copy of it
+trap - HUP INT TERM
 [[ -z $pool_was ]] || rm -f "$pool_was"
 [[ -z $old || $old == "$rel" ]] || echo "$old" > $srv/previous
 
