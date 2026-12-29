@@ -93,7 +93,7 @@ no 'rolling back past it is refused, so no edits are lost' 'nothing was changed'
 upg() { unpack "$1"; printf '%s\n' "$2" > "$w/$1/migrations/003_$1.sql"; seal "$1" "$(fake "$3")"; }
 cp_mig() { cp "$w/grow/migrations/002_extra.sql" "$w/$1/migrations/"; seal "$1" "$(cat "$w/$1/COMMIT")"; }
 start=$(count)
-writer() { local i=0; while [[ ! -e $w/stop ]]; do i=$((i+1)); post sync "{\"now\":$(now),\"ops\":[$(item "w$1-$i")]}" "$T" | grep -c '"applied"'; done > "$w/w$1"; }
+writer() { local i=0 o; while [[ ! -e $w/stop ]]; do i=$((i+1)); o=$(item "w$1-$i"); if post sync "{\"now\":$(now),\"ops\":[$o]}" "$T" | grep -q '"applied"'; then echo "item-w$1-$i-0000" >> "$w/told"; else echo "$o" >> "$w/unanswered"; fi; done; }
 for i in 1 2 3; do writer $i & done
 upg late 'CREATE TABLE late (x INTEGER) STRICT;' f; cp_mig late; sed -i 's/<title>InkLists/<title>Other/' "$w/late/public/static/app.html"; seal late "$(fake f)"
 no 'a release that works but fails its last check, while phones save' 'previous state is back' bash "$w/late/deploy/install.sh"
@@ -108,7 +108,15 @@ cut_off TERM .4; ok 'so is being stopped later on' $([[ ! -e $D/stopped.sqlite &
 cut_off KILL 0; sleep 2; ok 'after a power cut the lists are set aside' $([[ -e $D/stopped.sqlite ]] && echo 1 || echo 0) "$(ls $D)"
 t '…and installing again finds them and finishes' bash "$w/slow/deploy/install.sh"
 touch "$w/stop"; wait
-same 'every edit a phone was told was saved is there' "$(count)" "$((start + $(cat "$w"/w[123] | awk '{s+=$1}END{print s}')))"
+ids() { post sync '{}' "$T" | python3 -c "import json,sys; print(*(i['id'] for i in json.load(sys.stdin)['items']), sep='\n')" | grep '^item-w' | sort; }
+ids > "$w/there"; sort -o "$w/told" "$w/told"; told=$(wc -l < "$w/told"); gone=$(comm -23 "$w/told" "$w/there")
+ok 'every edit a phone was told was saved is there' $([[ $told -gt 20 && -z $gone ]] && echo 1 || echo 0) "told $told, missing: $gone"
+# More may be there: an edit can be saved just before its answer is lost. The phone sends that one again, with the same id.
+comm -13 "$w/told" "$w/there" > "$w/more"; grep -o 'item-w[^"]*' "$w/unanswered" | sort > "$w/unsure"; odd=$(comm -23 "$w/more" "$w/unsure")
+echo "told $told, unanswered $(wc -l < "$w/unsure"), of those saved anyway $(wc -l < "$w/more")"
+ok 'anything more is an edit whose answer was lost' $([[ -z $odd ]] && echo 1 || echo 0) "$odd"
+while read -r o; do post sync "{\"now\":$(now),\"ops\":[$o]}" "$T" | grep -c '"applied"'; done < "$w/unanswered" > "$w/again"
+same 'sending those again saves each edit exactly once' "$(ids | wc -l) $(count) $(grep -c 1 "$w/again")" "$((told + $(wc -l < "$w/unsure"))) $((start + told + $(wc -l < "$w/unsure"))) $(wc -l < "$w/unsure")"
 ok '…and plenty were saved meanwhile' $(( $(count) > start + 20 )) "$(count)"
 same 'nobody was signed out' "$(post sync '{}' "$T" | field "['ok']")" True
 c=$(h $cf); bash /srv/inklists/current/deploy/caddy-site.sh remove >/tmp/o 2>&1 & p=$!; while [[ $(h $cf) == "$c" ]] && kill -0 $p 2>/dev/null; do :; done; kill -HUP $p; wait $p
