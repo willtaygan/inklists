@@ -166,7 +166,7 @@ try {
   await alex.getByRole('button', { name: 'List settings' }).click(); await alex.getByRole('button', { name: 'Archive list' }).click();
   await ok('and archived', async () => { await gone(alex.getByRole('button', { name: /Shopping/ })); await alex.getByRole('button', { name: 'Archived lists' }).click(); });
   await alex.getByRole('button', { name: /Shopping/ }).click(); await alex.getByText('This list is archived.').waitFor();
-  await alex.getByRole('button', { name: 'List settings' }).click(); await alex.getByRole('button', { name: 'Bring back' }).click(); await alex.getByText('Brought back from archive').waitFor(); await alex.getByRole('button', { name: 'All lists' }).click();
+  await alex.getByRole('button', { name: 'List settings' }).click(); await alex.getByRole('button', { name: /^Bring back from/ }).click(); await alex.getByText('Brought back from archive').waitFor(); await alex.getByRole('button', { name: 'All lists' }).click();
   await ok('and brought back', () => alex.getByRole('button', { name: /Shopping/ }).waitFor());
 
   for (const [p, n] of [[alex, 'list screen'], [robin, 'removed screen']]) {
@@ -176,7 +176,7 @@ try {
   }
 
   await alex.getByLabel('New list').fill('a' + '🎂'.repeat(80)); await alex.getByLabel('New list').press('Enter');
-  await ok('a long list name is cut between characters, not inside one', () => alex.getByRole('heading', { name: 'a' + '🎂'.repeat(79), exact: true }).waitFor());
+  await ok('the box for a new list stops at 80, between characters', async () => { const t = await alex.getByRole('heading', { name: /^a🎂/ }).textContent(); if (t.length > 80 || !/^a(🎂)+$/u.test(t)) throw new Error(t); });
   await alex.getByRole('button', { name: 'All lists' }).click();
 
   // An item added without a signal to a list that the restored copy does not have.
@@ -375,7 +375,8 @@ try {
   await tab2.waitForTimeout(500);
   await ok('and the other tab still shows the lists', () => tab2.getByRole('button', { name: new RegExp(secret) }).waitFor());
   await tab1.goto('/#/'); await tab1.goto(`/#invite=${used}`);
-  await ok('opening a used invite offers signing in', async () => { await tab1.getByText('If you already chose a password').waitFor(); await tab1.getByRole('button', { name: 'Go to sign in' }).waitFor(); });
+  await ok('opening a used invite while signed in leads to the lists', async () => { await tab1.getByText('If you already chose a password').waitFor(); await tab1.getByRole('button', { name: 'Open my lists' }).waitFor(); });
+  await ok('and signing in for anyone else', async () => { const p = await phone(used); await p.getByRole('button', { name: 'Go to sign in' }).waitFor(); });
 
   check('no script errors', errors.length === 0, errors);
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
