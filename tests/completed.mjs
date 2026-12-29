@@ -41,11 +41,12 @@ try {
   });
 
   // Two quick taps in one place: the second must not hit what moved up under the finger.
+  await wait(400); // the list must have been still for a moment, or the first tap is ignored too
   const under = await phone.evaluate(() => new Promise(done => {
     const ul = document.querySelector('ul[aria-label="To get"]'), b = ul.firstChild.firstChild.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
     const tap = () => { const e = document.elementFromPoint(x, y); e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); return e.getAttribute('aria-label'); };
     new MutationObserver((_, o) => { if (ul.children.length === 3) { o.disconnect(); done(tap()); } }).observe(ul, { childList: true });
-    tap();
+    tap(); setTimeout(done, 5000, 'nothing moved');
   }));
   await wait(1000);
   check('a second tap does not complete the item that moved up', under === 'Eggs' && await item(phone, 'Eggs').getAttribute('aria-checked') === 'false' && await row(phone, 1).isVisible(), under);
