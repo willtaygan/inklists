@@ -1,3 +1,4 @@
+// node tests/doubletap.mjs [phone|laptop], or both one after the other.
 // Many people double-click everything. The second click must not land on what the first one opened, closed or moved.
 import { webkit, chromium, devices } from 'playwright';
 import { startServer, person, call, check, finish, id } from './lib.mjs';
@@ -11,7 +12,7 @@ try {
   const state = async l => { const r = await send([]); return r.items.filter(i => i.list === l).sort((a, b) => a.created_at - b.created_at).map(i => `${i.text}${i.done ? ' done' : ''}${i.deleted ? ' removed' : ''}`).join() + (r.lists.find(x => x.id === l).archived ? ' ARCHIVED' : ''); };
   /** The answer, once it is there; sending it may take a moment. */
   const settled = async (l, want) => { let is; for (let i = 0; i < 30 && (is = await state(l)) !== want; i++) await new Promise(r => setTimeout(r, 100)); return is; };
-  for (const [kind, options, view, on] of [[webkit, {}, devices['iPhone 15'], 'phone'], [chromium, { channel: 'msedge' }, { viewport: { width: 1280, height: 800 } }, 'laptop']]) {
+  for (const [kind, options, view, on] of [[webkit, {}, devices['iPhone 15'], 'phone'], [chromium, { channel: 'msedge' }, { viewport: { width: 1280, height: 800 } }, 'laptop']].filter(k => !process.argv[2] || k[3] === process.argv[2])) {
     browsers.push(await kind.launch(options));
     const p = await (await browsers.at(-1).newContext({ ...view, baseURL: s.url, serviceWorkers: 'block' })).newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
     await p.goto('/'); await p.getByLabel('Your name').fill('Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
@@ -24,6 +25,7 @@ try {
     const button = (name, exact = true) => p.getByRole('button', { name, exact }), item = t => p.getByRole('checkbox', { name: t, exact: true });
     const go = async (l, wait) => { await p.evaluate(h => { location.hash = h; }, l ? `#/list/${l}` : '#/'); await wait.waitFor(); await p.waitForTimeout(500); };
 
+    for (const n of [1, 2, 3, 4]) await list(`Other ${n}`, 'x'); // more rows to open below
     const short = await list(`Short ${on}`, 'Milk'), long = await list(`Long ${on}`, 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8');
     await go(short, item('Milk')); await twice(button('List settings'));
     check(`${on}: List settings opens the menu, and archives nothing`, await state(short) === 'Milk' && await p.locator('dialog').getByText('Archive list').isVisible(), await state(short));
@@ -103,4 +105,4 @@ try {
   }
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await Promise.all(browsers.map(b => b.close())); await s.stop(); }
-finish('double tap');
+finish(`double tap${process.argv[2] ? `, ${process.argv[2]}` : ''}`);
