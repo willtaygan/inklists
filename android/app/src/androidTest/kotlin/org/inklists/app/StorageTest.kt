@@ -95,6 +95,14 @@ class StorageTest {
         assertTrue("and says one is gone", s.lost); assertEquals("Ann", s.read().meta.me?.name); s.close()
     }
 
+    /** Whose they are is lost, so they must be shown and never sent under the next sign-in. */
+    @Test fun showsTheEditsOfASignInThatCannotBeRead() = runBlocking {
+        val s = SqliteStorage(context, name).apply { add(listOf(edit(1), edit(2))); commit(false, emptyList(), emptyList(), listOf(2), meta, false, listOf(edit(3).copy(status = "gone"))) }
+        s.add(listOf(edit(4))); s.tx { execSQL("UPDATE meta SET row = '{half'") }
+        val r = s.read(); assertNull(r.meta.me); assertTrue("none may be sent", r.waiting.isEmpty()); assertTrue(s.lost)
+        assertEquals(listOf("op-3", "op-1", "op-4"), r.refused.map { it.op.id }); assertEquals("n1 🧈, completed", View(r.meta, emptyMap(), emptyMap(), 0, r.refused).lost[1]); s.close()
+    }
+
     @Test fun signsInAndOutOnADamagedFile() = runBlocking {
         for (keep in listOf(true, false)) {
             clean()

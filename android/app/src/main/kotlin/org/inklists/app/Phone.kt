@@ -84,7 +84,8 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
         withContext(Dispatchers.IO) {
             try {
                 SQLiteDatabase.openDatabase(aside.path, null, SQLiteDatabase.OPEN_READWRITE, {}).use { db ->
-                    db.all("meta", Meta.serializer()).firstOrNull()?.let { meta = it.second }
+                    // On its own: without a sign-in the edits can still be read.
+                    try { db.all("meta", Meta.serializer()).firstOrNull()?.let { meta = it.second } } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
                     fun save(table: String, to: MutableList<Pair<Long, Kept>>) = db.rawQuery("SELECT id, row FROM $table ORDER BY rowid", null).use { c -> while (c.moveToNext()) try { to += c.getLong(0) to json.decodeFromString(Kept.serializer(), c.getString(1)) } catch (_: IllegalArgumentException) { skipped = true } }
                     save("waiting", edits)
                     if (db.version >= 2) save("refused", refused)
@@ -93,8 +94,10 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
             } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
         }
         tx(mending = true) {
-            for ((id, e) in edits) put("waiting", id, Kept.serializer(), e.noBase()) // the same numbers: a sync under way goes by them
             for ((id, e) in refused) put("refused", id, Kept.serializer(), e)
+            // Nobody knows any more whose they are, so they must not go out under the next sign-in: show them instead.
+            if (meta.me == null) for ((_, e) in edits) put("refused", null, Kept.serializer(), e.copy(status = "rejected"))
+            else for ((id, e) in edits) put("waiting", id, Kept.serializer(), e.noBase()) // the same numbers: a sync under way goes by them
             meta(meta.copy(epoch = "", cursor = 0))
         }
         if (!whole) lost = true

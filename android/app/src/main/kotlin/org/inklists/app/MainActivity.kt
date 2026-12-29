@@ -39,7 +39,7 @@ class Nav(private val app: InkLists, private val visits: MutableState<List<Strin
     val page get() = here.substringBeforeLast('@')
     val canGoBack get() = visits.value.size > 1
     private fun visit(page: String) = "$page@${newId()}"
-    /** What leaving this page now would lose, or nothing. The page says so while it is open. */
+    /** What to ask before leaving this page now, or nothing. The page says so while it is open. */
     var unsaved by mutableStateOf("")
     /** The person is being asked whether to leave all the same. */
     var asking by mutableStateOf(false); private set
@@ -79,6 +79,8 @@ fun saving(app: InkLists, visit: String, then: (Saving) -> Unit): Boolean {
     LaunchedEffect(s) { if (s?.done != null) { app.saves.remove(visit); if (s.done) then(s) } }
     return s != null
 }
+/** The page is about to close: letters typed now would go with it, so the box takes none. */
+fun closing(app: InkLists, visit: String) = app.saves[visit]?.leave == true
 
 @Composable
 private fun Screens(app: InkLists) {
@@ -88,6 +90,8 @@ private fun Screens(app: InkLists) {
         true -> {}
     }
     val view by app.store.view.collectAsState()
+    // Saved from a damaged file that no longer says whose they are: read them before anyone signs in.
+    if (view.meta.me == null && view.lost.isNotEmpty()) return LostPage(app, view)
     if (!view.meta.signedIn) return Welcome(app, view)
     // Keyed by person, so a page Android kept for one person never opens for the next.
     key(view.meta.me?.id) { SignedIn(app, view) }
@@ -133,7 +137,7 @@ private fun SignedIn(app: InkLists, view: View) {
     if (view.lost.isNotEmpty()) return LostPage(app, view) // first, whatever page this is; Back leaves the app and it is still there
     BackHandler(nav.canGoBack) { if (!stray()) nav.askBack() }
     // The page keeps what was typed or chosen meanwhile.
-    if (nav.asking) return Page("Leave this page?", onBack = nav::askBack, buttons = { OtherButton("Leave", nav::back); MainButton("Stay", nav::askBack) }) { Words("Leave without saving? ${nav.unsaved}") }
+    if (nav.asking) return Page("Leave this page?", onBack = nav::askBack, buttons = { OtherButton("Leave", nav::back); MainButton("Stay", nav::askBack) }) { Words(nav.unsaved) }
     val id = nav.page.substringAfter('/')
     kept.SaveableStateProvider(nav.here) {
         when (nav.page.substringBefore('/')) {

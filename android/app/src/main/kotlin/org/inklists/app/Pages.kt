@@ -191,7 +191,7 @@ fun RenamePage(app: InkLists, view: View, nav: Nav, id: String) = TypePage(app, 
     app.edit(null, listOf(Change("list", id, mapOf("name" to JsonPrimitive(name)))), visit, Saving())
 }
 
-private const val TYPED = "What you typed will be lost."
+private const val TYPED = "Leave without saving? What you typed will be lost."
 
 /** One box and a Save button. What was typed stays until the phone has really saved it: [save] and [other] are given this visit, and so is [then]. */
 @Composable
@@ -212,7 +212,7 @@ private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, befo
     SideEffect { nav.unsaved = unsaved }
     Page(title, onBack = nav::askBack, error = error, buttons = { if (other == null) OtherButton("Cancel", nav::askBack) else OtherButton(other.first) { if (!saving) other.second(here) }; MainButton(button, ::go) }) {
         Notice(app.notice)
-        Box(label, text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = ::go)
+        Box(label, text, { if (!closing(app, here)) text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = ::go)
     }
 }
 
@@ -304,7 +304,7 @@ fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
     SideEffect { nav.unsaved = unsaved }
     Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::askBack, error = error, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
         Notice(app.notice)
-        Box("Item", text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = { add(leave = false) })
+        Box("Item", text, { if (!closing(app, here)) text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = { add(leave = false) })
         if (added.isNotEmpty()) TextMMD("Added: $added", Modifier.padding(horizontal = SIDE), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -357,10 +357,11 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
     var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
+    var sent by rememberSaveable { mutableStateOf(false) } // and no answer yet, so nobody knows whether the server has it
     fun ask(work: suspend () -> Unit) {
         if (busy) return
         busy = true; error = Say()
-        scope.launch { try { work() } catch (e: Refused) { error = Say(e.message) }; busy = false }
+        scope.launch { try { work() } catch (e: Refused) { error = Say(e.message); if (e.status != 0) sent = false }; busy = false }
     }
     fun load() = ask { app.sharing(id).let { s -> with = s.shared; chosen = s.people.filter { it.sees }.map { it.id }; now = s } }
     LaunchedEffect(Unit) { if (now == null) load() }
@@ -371,11 +372,12 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         val people = others.map { it.id }.filter { it in chosen }
         if (with == "chosen" && people.isEmpty()) { error = Say("Tick at least one person, or choose Just me."); return }
         ask {
+            sent = true
             app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
             nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(with)[0]}."
         }
     }
-    val unsaved = if (s != null && !busy && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })) "Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
+    val unsaved = if (sent) "Leave now? The change may already be saved. The end of the list shows who sees it." else if (s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })) "Leave without saving? Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
     SideEffect { nav.unsaved = unsaved }
     Page("Shared with", onBack = nav::askBack, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false) null else ({
         OtherButton("Cancel", nav::askBack)
@@ -392,14 +394,14 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         }
         if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.isAdmin == true) "To invite someone, open InkLists in a web browser on a computer or another phone." else "Ask the person who runs your family’s InkLists to invite them.")
         for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
-            Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { if (!busy) with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 RadioButtonMMD(with == value, onClick = null)
                 TwoLines(words[0], words[1], Modifier.weight(1f))
             }
         }
         // Last, so that they come and go without moving anything.
         if (with == "chosen") for (p in others) {
-            Row(Modifier.fillMaxWidth().toggleable(p.id in chosen, role = Role.Checkbox) { chosen = if (it) chosen + p.id else chosen - p.id }.lineBelow().height(rowHeight()).padding(start = SIDE + 32.dp, end = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().toggleable(p.id in chosen, role = Role.Checkbox) { if (!busy) chosen = if (it) chosen + p.id else chosen - p.id }.lineBelow().height(rowHeight()).padding(start = SIDE + 32.dp, end = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 TriStateCheckboxMMD(ToggleableState(p.id in chosen), onClick = null)
                 TextMMD(p.name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

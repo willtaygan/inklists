@@ -107,12 +107,17 @@ class JourneyTest {
         back(); see("Archive list"); back(); see("Milk"); sent()
         back(); shot("07-lists")
     }
+    private fun signal(on: Boolean) = listOf("wifi", "data").forEach { InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("svc $it ${if (on) "enable" else "disable"}").let { r -> android.os.ParcelFileDescriptor.AutoCloseInputStream(r).readBytes() } }
     /** Somebody else's list: who sees it, and nothing to press. Then change our own to everyone. */
     @Test fun step2a_sharing() {
         press("Library books"); see("Shared with everyone"); listSettings(); see("Puts this list away for everyone who sees it. Nothing is deleted."); press("Shared with"); see("B made this list. You can’t change who sees it."); phone.onNodeWithText("Save").assertDoesNotExist(); shot("27-shared-by-another"); back(); see("Archive list"); back(); onList(); back()
         press("Groceries"); listSettings(); see("Chosen people"); shot("05-options"); press("Shared with"); see("Only the people you choose."); box("B").assertIsOn(); box("C").assertIsOff()
         back(); see("Archive list"); press("Shared with"); see("Only the people you choose."); box("B").assertIsOn() // nothing changed, nothing asked
-        press("Everyone"); phone.onNode(isToggleable()).assertDoesNotExist(); press("Save"); see("Saved. Shared with: Everyone."); see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
+        press("Everyone"); phone.onNode(isToggleable()).assertDoesNotExist()
+        settle(); val taps = listOf("Save", "Just me").map { phone.onNode(hasText(it) and hasClickAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!! }
+        phone.runOnUiThread { taps.forEach { it() } }; see("Saved. Shared with: Everyone.") // a choice changed while it is being saved; see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
+        // Without an answer nobody knows whether it was saved, so leaving does not claim that nothing changed.
+        press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list"); signal(true); Thread.sleep(3000)
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
@@ -180,6 +185,20 @@ class JourneyTest {
         see("Added: Only once"); typed("Only once").assertDoesNotExist(); settle()
         type("Item", "And leave"); settle(); slowly { now(hasText("Done")); phone.activityRule.scenario.recreate() }
         onList(); sent()
+        // The page closes once it is saved, so the box takes no more letters: they would go with it.
+        press("Add"); type("Item", "Closing"); settle(); slowly { now(hasText("Done")); type("Item", "Too late"); typed("Closing").assertExists() }; onList(); sent()
+        press("Add"); type("Item", "Next one"); settle(); slowly { now(hasText("Add")); type("Item", "Being typed") }; see("Added: Next one"); typed("Being typed").assertExists() // this one stays open
+    }
+    /** The sign-in on the phone can no longer be read. What was not sent is shown before anyone signs in, also after a restart. */
+    @Test fun step11_signInDamaged() {
+        val app = phone.activity.application as InkLists
+        see("Server address"); signIn("A-password"); see("New list"); sent()
+        android.database.sqlite.SQLiteDatabase.openDatabase(phone.activity.getDatabasePath("inklists.db").path, null, 0).use { db ->
+            db.execSQL("INSERT INTO waiting (row) VALUES (?)", arrayOf(org.inklists.core.json.encodeToString(org.inklists.core.Kept.serializer(), org.inklists.core.Kept(org.inklists.core.Op("op-damaged", "item", "item-damaged", mapOf("text" to kotlinx.serialization.json.JsonPrimitive("Unsent rope")), 1, 1, create = true, list = "list-damaged")))))
+            db.execSQL("UPDATE meta SET row = '{half'")
+        }
+        kotlinx.coroutines.runBlocking { app.store.load() }
+        see("Not saved"); see("Unsent rope"); press("OK"); see("Server address")
     }
     /** What the server cannot keep is told on every page until it is read; a half-typed item waits behind it. */
     private fun refused(text: String) { val app = phone.activity.application as InkLists
