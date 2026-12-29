@@ -39,7 +39,13 @@ class Nav(private val app: InkLists, private val visits: MutableState<List<Strin
     val page get() = here.substringBeforeLast('@')
     val canGoBack get() = visits.value.size > 1
     private fun visit(page: String) = "$page@${newId()}"
-    private fun leave() { app.saves.remove(here); left(here); visits.value = visits.value.dropLast(1) }
+    /** What leaving this page now would lose, or nothing. The page says so while it is open. */
+    var unsaved by mutableStateOf("")
+    /** The person is being asked whether to leave all the same. */
+    var asking by mutableStateOf(false); private set
+    /** Back as the person presses it. While being asked, it means stay. */
+    fun askBack() { if (asking) asking = false else if (unsaved.isNotEmpty()) asking = true else back() }
+    private fun leave() { unsaved = ""; asking = false; app.saves.remove(here); left(here); visits.value = visits.value.dropLast(1) }
     fun open(page: String) {
         app.notice = ""
         visits.value += visit(page)
@@ -125,7 +131,9 @@ private fun SignedIn(app: InkLists, view: View) {
         app.unshared = emptyList()
     }
     if (view.lost.isNotEmpty()) return LostPage(app, view) // first, whatever page this is; Back leaves the app and it is still there
-    BackHandler(nav.canGoBack) { if (!stray()) nav.back() }
+    BackHandler(nav.canGoBack) { if (!stray()) nav.askBack() }
+    // The page keeps what was typed or chosen meanwhile.
+    if (nav.asking) return Page("Leave this page?", onBack = nav::askBack, buttons = { OtherButton("Leave", nav::back); MainButton("Stay", nav::askBack) }) { Words("Leave without saving? ${nav.unsaved}") }
     val id = nav.page.substringAfter('/')
     kept.SaveableStateProvider(nav.here) {
         when (nav.page.substringBefore('/')) {

@@ -74,7 +74,9 @@ class JourneyTest {
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
         // Private at first, and shared at once, before the server can have heard of it by itself.
         see("Only you can see this list."); shot("25-only-you"); press("Share"); see("Nobody else sees this list."); phone.onNode(hasText("Just me") and hasClickAction()).assertIsSelected(); phone.onNode(isToggleable()).assertDoesNotExist()
-        press("Chosen people"); press("Save"); see("Choose at least one person"); tick("B"); shot("26-shared-with"); press("Save"); see("Saved. Shared with: Chosen people."); onList(); phone.onNodeWithText("Only you", substring = true).assertDoesNotExist()
+        press("Chosen people"); press("Save"); see("Tick at least one person, or choose Just me."); tick("B"); shot("26-shared-with")
+        // Leaving asks first, with either Back, and staying keeps the choice.
+        back(); see("Leave without saving? Who sees this list stays as it was."); shot("29-leave"); press("Stay"); box("B").assertIsOn(); press("Cancel"); see("Leave without saving?"); back(); box("B").assertIsOn(); press("Save"); see("Saved. Shared with: Chosen people."); onList(); phone.onNodeWithText("Only you", substring = true).assertDoesNotExist(); see("Shared with chosen people")
         press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); onList()
         see("Bread")
         // Completed items are hidden at first, and Undo is there at once.
@@ -86,7 +88,7 @@ class JourneyTest {
         ticked("Milk", true); assertEquals("opening it moves nothing", before, top("Completed (1)")); phone.onNodeWithContentDescription("Hide completed").assertIsDisplayed()
         phone.onNode(isToggleable() and hasText("Milk") and hasStateDescription("Completed")).assertIsDisplayed()
         assertTrue("after the items it removes", top("Clear completed") > top("Milk"))
-        press("Clear completed"); gone("Milk"); gone("Completed ("); see("Cleared 1 item. You can restore it for 30 days in List settings."); shot("23-cleared"); press("Undo"); ticked("Milk", true); sent()
+        press("Clear completed"); gone("Milk"); gone("Completed ("); see("Cleared 1 item. For 30 days, List settings can restore it."); shot("23-cleared"); press("Undo"); ticked("Milk", true); sent()
         press("Clear completed"); gone("Milk"); sent()
         tick("Eggs"); ticked("Eggs", true); box("Bread").assertIsDisplayed(); press("Hide"); hidden("Eggs", 1); press("Undo"); ticked("Eggs", false); sent()
         addItems("Mistake"); see("Mistake"); press("Undo"); gone("Mistake"); sent()
@@ -107,22 +109,28 @@ class JourneyTest {
     }
     /** Somebody else's list: who sees it, and nothing to press. Then change our own to everyone. */
     @Test fun step2a_sharing() {
-        press("Library books"); listSettings(); see("Everyone"); press("Shared with"); see("B made this list. You can’t change who sees it."); phone.onNodeWithText("Save").assertDoesNotExist(); shot("27-shared-by-another"); back(); see("Archive list"); back(); onList(); back()
+        press("Library books"); see("Shared with everyone"); listSettings(); see("Puts this list away for everyone who sees it. Nothing is deleted."); press("Shared with"); see("B made this list. You can’t change who sees it."); phone.onNodeWithText("Save").assertDoesNotExist(); shot("27-shared-by-another"); back(); see("Archive list"); back(); onList(); back()
         press("Groceries"); listSettings(); see("Chosen people"); shot("05-options"); press("Shared with"); see("Only the people you choose."); box("B").assertIsOn(); box("C").assertIsOff()
+        back(); see("Archive list"); press("Shared with"); see("Only the people you choose."); box("B").assertIsOn() // nothing changed, nothing asked
         press("Everyone"); phone.onNode(isToggleable()).assertDoesNotExist(); press("Save"); see("Saved. Shared with: Everyone."); see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
         see("Empty"); phone.onNodeWithText("Archived lists").assertDoesNotExist()
         press("New list"); type("Name of the list", "Picnic"); press("Make list"); see("Nothing on this list yet"); see("List settings")
+        // Typed text is not dropped without asking; an empty or unchanged box is.
+        press("Add"); type("Item", "Forks"); settle(); back(); see("Leave without saving? What you typed will be lost."); shot("30-leave-typed"); press("Stay"); typed("Forks").assertExists()
+        back(); press("Leave"); onList(); phone.onNodeWithText("Forks").assertDoesNotExist(); press("Add"); back(); onList()
         addItems("Plates", "Cups"); tick("Plates"); press("Hide"); gone("Plates")
         // A double tap on the last item: List settings comes up to where it was, and is not opened.
         settle(); val last = box("Cups").fetchSemanticsNode().boundsInRoot.center; phone.onRoot().performTouchInput { click(last) }; gone("Cups"); phone.onRoot().performTouchInput { click(last) }; Thread.sleep(400); onList()
         back(); see("All done")
         press("Picnic"); listSettings(); press("Rename list"); type("Name of the list", "Beach picnic"); press("Save"); see("Completed (2)"); see("Beach picnic")
         listSettings(); press("Archive list"); see("New list"); see("“Beach picnic” is now under Archived lists."); shot("24-archived"); phone.onNode(hasText("Beach picnic") and hasClickAction()).assertDoesNotExist()
-        press("Archived lists"); press("Beach picnic"); see("This list is archived."); back(); see("Archived lists"); press("Beach picnic")
-        listSettings(); press("Bring back from archive"); see("New list"); see("“Beach picnic” is back among your lists."); press("Beach picnic"); onList(); press("Show"); ticked("Cups", true); back(); phone.onNodeWithText("Archived lists").assertDoesNotExist(); sent()
+        press("Archived lists"); press("Beach picnic"); see("This list is archived."); shot("31-archived-list"); back(); see("Archived lists"); press("Beach picnic")
+        press("Bring back"); see("“Beach picnic” is back among your lists."); gone("This list is archived."); back(); see("No archived lists."); back(); see("New list")
+        press("Beach picnic"); listSettings(); press("Archive list"); see("New list"); press("Archived lists"); press("Beach picnic"); listSettings(); see("Puts it among your lists again."); press("Bring back from archive"); see("“Beach picnic” is back among your lists."); onList(); back(); back()
+        press("Beach picnic"); onList(); press("Show"); ticked("Cups", true); back(); phone.onNodeWithText("Archived lists").assertDoesNotExist(); sent()
         press("Settings"); see("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone."); phone.onNodeWithText("Archived lists").assertDoesNotExist(); back(); see("New list")
     }
     private fun see(a: String, or: String) = phone.waitUntil(20_000) { listOf(a, or).any { phone.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() } }
@@ -143,8 +151,9 @@ class JourneyTest {
     }
     /** Nothing waits to be sent, so only the signal itself can set off the next try. */
     @Test fun step5b_freshWhenTheSignalReturns() {
-        see("Offline"); assertEquals(0, waiting()); press("Groceries")
+        see("Offline"); assertEquals(0, waiting()); press("Groceries"); listSettings(); press("Shared with"); see("There is no connection")
         File(phone.activity.filesDir, "ready").writeText("1")
+        phone.waitUntil(60_000) { phone.onAllNodes(hasText("Also people who join later.", substring = true)).fetchSemanticsNodes().isNotEmpty() }; back(); back() // the page opened without a signal recovers by itself
         phone.waitUntil(60_000) { phone.onAllNodes(hasText("Tea")).fetchSemanticsNodes().isNotEmpty() }; gone("Offline")
     }
     @Test fun step6_offlineOnceMore() { see("Offline"); press("Groceries"); addItems("Candles"); see("1 change will be sent later") }
@@ -201,6 +210,7 @@ class JourneyTest {
             val window = phone.activity.window.decorView; val keys = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
             assertTrue("the keyboard is open", keys > 0); assertTrue(it.boundsInWindow.bottom <= window.height - keys) }
         repeat(2) { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK) }; settle(); see("shed today") // Back twice only closes the keyboard
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); see("What you typed will be lost."); press("Stay"); see("shed today")
         press("Save"); onList()
         // A second tap, while the rows have just moved up under the finger, ticks nothing.
         settle(); val spot = box("Item 1").fetchSemanticsNode().boundsInRoot.center

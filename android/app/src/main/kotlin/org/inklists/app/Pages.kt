@@ -10,6 +10,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -168,7 +169,7 @@ fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
     val lists = remember(view) { view.lists.values.filter { it.archived == archived }.sortedWith(compareBy({ it.createdAt }, { it.id })) }
     Page(if (archived) "Archived lists" else "Lists", onBack = if (archived) nav::back else null, action = if (archived) null else "Settings" to { nav.open("settings") }, scroll = false,
         buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
-        if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else "No lists yet. Make your first one, like “Groceries”.")
+        if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else if (more) "No lists here. Look in Archived lists below, or name a new one." else "No lists yet. Make your first one, like “Groceries”.")
         Rows(listOf(lists.map { it.id }, more, app.problem.isEmpty(), app.notice)) {
             items(lists) { l -> BigRow(l.name, when (val n = left[l.id]) { null -> "Empty"; 0 -> "All done"; else -> "$n left" }) { nav.open("list/${l.id}") } }
             if (more) item { BigRow("Archived lists") { nav.open("archived") } }
@@ -190,6 +191,8 @@ fun RenamePage(app: InkLists, view: View, nav: Nav, id: String) = TypePage(app, 
     app.edit(null, listOf(Change("list", id, mapOf("name" to JsonPrimitive(name)))), visit, Saving())
 }
 
+private const val TYPED = "What you typed will be lost."
+
 /** One box and a Save button. What was typed stays until the phone has really saved it: [save] and [other] are given this visit, and so is [then]. */
 @Composable
 private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, before: String, max: Int, button: String, other: Pair<String, (String) -> Unit>? = null, then: (String) -> Unit, save: (String, String) -> Unit) {
@@ -205,7 +208,9 @@ private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, befo
         if (t.isEmpty() || t == start) return nav.back()
         save(t, here)
     }
-    Page(title, onBack = nav::back, error = error, buttons = { if (other == null) OtherButton("Cancel", nav::back) else OtherButton(other.first) { if (!saving) other.second(here) }; MainButton(button, ::go) }) {
+    val unsaved = if (!saving && tidy(text).let { it.isNotEmpty() && it != start }) TYPED else ""
+    SideEffect { nav.unsaved = unsaved }
+    Page(title, onBack = nav::askBack, error = error, buttons = { if (other == null) OtherButton("Cancel", nav::askBack) else OtherButton(other.first) { if (!saving) other.second(here) }; MainButton(button, ::go) }) {
         Notice(app.notice)
         Box(label, text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = ::go)
     }
@@ -221,7 +226,10 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
         if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
         MainButton("Add") { nav.open("add/$id") }
     }) {
-        if (list.archived) Notice("This list is archived.")
+        if (list.archived) Row(Modifier.fillMaxWidth().lineBelow().heightIn(min = rowHeight()), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Words("This list is archived.", bold = true) }
+            Press("Bring back", "Bring back from archive") { app.edit(null, listOf(archive(id, false)), broughtBack(list)) }
+        }
         if (open.isEmpty() && completed.isEmpty()) Words("Nothing on this list yet.")
         val show = app.showCompleted
         val alone = list.shared == "me" && open.isEmpty() && completed.isEmpty()
@@ -234,7 +242,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
             }
             // No keys: with them, completing the top row would scroll the list down after it.
             items(open) { ItemLine(app, nav, it) }
-            fun last() = item { BigRow("List settings") { nav.open("options/$id") } }
+            fun last() = item { BigRow("List settings", about = SHARED[list.shared]?.get(2) ?: "See who can see this list") { nav.open("options/$id") } }
             if (completed.isEmpty()) return@Rows last()
             // As high as the row it takes the place of, so nothing moves.
             if (open.isEmpty()) item { Box(Modifier.fillMaxWidth().lineBelow().heightIn(min = rowHeight()), Alignment.CenterStart) { Words("Everything here is completed.") } }
@@ -251,7 +259,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
             // Down here it can only be pressed when what it removes is on the page.
             item {
                 Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), Arrangement.End, Alignment.CenterVertically) {
-                    Press("Clear completed") { app.edit(id, completed.map { item(it.id, "deleted", true, onlyIfDone = true) }, "Cleared ${completed.size} ${if (completed.size == 1) "item. You can restore it" else "items. You can restore them"} for 30 days in List settings.") }
+                    Press("Clear completed") { app.edit(id, completed.map { item(it.id, "deleted", true, onlyIfDone = true) }, "Cleared ${completed.size} ${if (completed.size == 1) "item. For 30 days, List settings can restore it" else "items. For 30 days, List settings can restore them"}.") }
                 }
             }
             last()
@@ -280,7 +288,7 @@ fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
     var added by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf(Say()) }
     val here = remember { nav.here }
-    saving(app, here) {
+    val saving = saving(app, here) {
         added = tidy(it.typed)
         if (text == it.typed) text = "" // nothing typed since
         if (it.leave) nav.backFrom(here)
@@ -292,7 +300,9 @@ fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
         if (t.isEmpty()) { if (leave) nav.back(); return }
         app.edit(listId, listOf(Change("item", newId(), mapOf("text" to JsonPrimitive(t)), create = true, list = listId)), here, Saving(text, leave))
     }
-    Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::back, error = error, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
+    val unsaved = if (!saving && tidy(text).isNotEmpty()) TYPED else ""
+    SideEffect { nav.unsaved = unsaved }
+    Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::askBack, error = error, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
         Notice(app.notice)
         Box("Item", text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = { add(leave = false) })
         if (added.isNotEmpty()) TextMMD("Added: $added", Modifier.padding(horizontal = SIDE), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -311,22 +321,30 @@ fun ItemPage(app: InkLists, view: View, nav: Nav, id: String) {
 fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
     val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Words("This list is not on this phone.") }
     val here = remember { nav.here }
-    val saving = saving(app, here) { nav.homeFrom(here); app.notice = if (list.archived) "“${list.name}” is now under Archived lists." else "“${list.name}” is back among your lists." }
+    val saving = saving(app, here) {
+        if (list.archived) { nav.homeFrom(here); app.notice = "“${list.name}” is now under Archived lists." } else { nav.backFrom(here); app.notice = broughtBack(list) }
+    }
+    val all = list.shared != "me" // archived for one is archived for all who see it
     Page("List settings", onBack = nav::back) {
         Notice(app.notice)
         Words(list.name, bold = true)
         HorizontalLine()
         BigRow("Rename list", about = "Everyone who sees it gets the new name.") { nav.open("rename/$id") }
-        BigRow("Shared with", about = SHARED[list.shared]?.first ?: "See who can see this list.") { nav.open("sharing/$id") }
+        BigRow("Shared with", about = SHARED[list.shared]?.get(0) ?: "See who can see this list.") { nav.open("sharing/$id") }
         BigRow("Restore removed items", about = "Items removed in the last 30 days.") { nav.open("removed/$id") }
-        BigRow(if (list.archived) "Bring back from archive" else "Archive list", about = if (list.archived) "Puts it among your lists again." else "Puts this list away. Nothing is deleted.", opens = false) {
-            if (!saving) app.edit(null, listOf(Change("list", id, mapOf("archived" to JsonPrimitive(!list.archived)))), here, Saving())
+        BigRow(if (list.archived) "Bring back from archive" else "Archive list", about = if (list.archived) (if (all) "Puts it among the lists again, for everyone who sees it." else "Puts it among your lists again.") else if (all) "Puts this list away for everyone who sees it. Nothing is deleted." else "Puts this list away. Nothing is deleted.", opens = false) {
+            if (!saving) app.edit(null, listOf(archive(id, !list.archived)), here, Saving())
         }
     }
 }
 
 /** In the web app's words. Null, kept since before lists could be private: not known until the server sends the list again. */
-private val SHARED = linkedMapOf("me" to ("Just me" to "Nobody else sees this list."), "everyone" to ("Everyone" to "Also people who join later."), "chosen" to ("Chosen people" to "Only the people you choose."))
+private val SHARED = linkedMapOf("me" to listOf("Just me", "Nobody else sees this list.", "Only you can see this list"), "everyone" to listOf("Everyone", "Also people who join later.", "Shared with everyone"),
+    "chosen" to listOf("Chosen people", "Only the people you choose.", "Shared with chosen people"))
+private fun archive(list: String, away: Boolean) = Change("list", list, mapOf("archived" to JsonPrimitive(away)))
+private fun broughtBack(l: ListRow) = "“${l.name}” is back among your lists."
+/** Kept as text, so that a choice not yet saved outlives being asked about it, and Android starting the screen again. */
+private val keepSharing = Saver<Sharing?, String>({ s -> s?.let { json.encodeToString(Sharing.serializer(), it) } }, { json.decodeFromString(Sharing.serializer(), it) })
 
 /** Who sees a list. Asked and changed on the server, so it needs a signal, and nothing changes before Save. */
 @Composable
@@ -334,9 +352,9 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
     val list = view.lists[id] ?: return Page("Shared with", onBack = nav::back) { Words("This list is not on this phone. It may be new, or no longer shared with you.") }
     val scope = rememberCoroutineScope()
     val here = remember { nav.here }
-    var now by remember { mutableStateOf<Sharing?>(null) }
-    var with by remember { mutableStateOf("") }
-    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    var now by rememberSaveable(stateSaver = keepSharing) { mutableStateOf<Sharing?>(null) }
+    var with by rememberSaveable { mutableStateOf("") }
+    var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
     fun ask(work: suspend () -> Unit) {
@@ -344,20 +362,23 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         busy = true; error = Say()
         scope.launch { try { work() } catch (e: Refused) { error = Say(e.message) }; busy = false }
     }
-    fun load() = ask { app.sharing(id).let { s -> with = s.shared; chosen = s.people.filter { it.sees }.map { it.id }.toSet(); now = s } }
-    LaunchedEffect(Unit) { load() }
+    fun load() = ask { app.sharing(id).let { s -> with = s.shared; chosen = s.people.filter { it.sees }.map { it.id }; now = s } }
+    LaunchedEffect(Unit) { if (now == null) load() }
+    LaunchedEffect(app.problem) { if (now == null && app.problem.isEmpty()) load() } // the signal is back
     val s = now
     val others = s?.people?.filter { it.id != view.meta.me?.id } ?: emptyList()
     fun save() {
         val people = others.map { it.id }.filter { it in chosen }
-        if (with == "chosen" && people.isEmpty()) { error = Say("Choose at least one person, or Just me."); return }
+        if (with == "chosen" && people.isEmpty()) { error = Say("Tick at least one person, or choose Just me."); return }
         ask {
             app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
-            nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(with).first}."
+            nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(with)[0]}."
         }
     }
-    Page("Shared with", onBack = nav::back, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false) null else ({
-        OtherButton("Cancel", nav::back)
+    val unsaved = if (s != null && !busy && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })) "Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
+    SideEffect { nav.unsaved = unsaved }
+    Page("Shared with", onBack = nav::askBack, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false) null else ({
+        OtherButton("Cancel", nav::askBack)
         if (s != null) MainButton(if (busy) "Saving…" else "Save", ::save) else MainButton(if (error.text.isEmpty()) "Loading…" else "Try again", ::load)
     })) {
         Words(list.name, bold = true)
@@ -373,7 +394,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
             Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 RadioButtonMMD(with == value, onClick = null)
-                TwoLines(words.first, words.second, Modifier.weight(1f))
+                TwoLines(words[0], words[1], Modifier.weight(1f))
             }
         }
         // Last, so that they come and go without moving anything.
