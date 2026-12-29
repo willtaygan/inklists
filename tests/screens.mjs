@@ -173,9 +173,11 @@ try {
   await robin.screenshot({ path: `${shots}/6-signin-dark.png` });
   await robin.getByLabel('Your name').fill('robin'); await robin.getByLabel('Password').fill('wrong-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
   await ok('a wrong password says so', () => robin.getByText('do not match').waitFor());
+  const wasAsked = async () => { for (let i = 0; !asked.length; i++) { if (i > 80) throw new Error('nothing was asked'); await new Promise(r => setTimeout(r, 100)); } };
+  const freshPage = p => p.waitForFunction(() => document.querySelector('[name=name]')?.value === '' && !document.querySelector('[name=name][readonly]'));
   const signInAs = async who => { await robin.getByLabel('Your name').fill(who); await robin.getByLabel('Password').fill(`${who}-password`); await robin.getByRole('button', { name: 'Sign in' }).click(); };
   answer = false; asked.length = 0; await signInAs('Alex');
-  await ok('signing in as someone else asks before dropping unsent edits', async () => { await robin.getByText('Sign in as Robin').waitFor(); check('…and says whose and how many', /^1 change .*Robin/.test(asked.join()), asked); });
+  await ok('signing in as someone else asks before dropping unsent edits', async () => { await wasAsked(); await freshPage(robin); await robin.getByText('Sign in as Robin').waitFor(); check('…and says whose and how many', /^1 change .*Robin/.test(asked.join()), asked); });
   answer = true;
   await robin.getByLabel('Your name').fill('Robin');
   await robin.getByLabel('Password').fill('Robin-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
@@ -186,6 +188,49 @@ try {
   check('a family member does not see the people page', await robin.getByText('Name of someone to invite').count() === 0 && await robin.getByLabel('Name of someone to invite').count() === 0);
   await robin.getByRole('button', { name: 'Sign out of this device' }).click();
   await ok('signing out works', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
+
+  // Two windows of one browser: while one asks about unsent edits, the other must not send them as the new person.
+  const kim = await phone(inviteOf(admin(s.db, 'add-person', 'Kim'))); await join(kim, 'Kim');
+  await kim.getByLabel('New list').fill('Camping'); await kim.getByLabel('New list').press('Enter');
+  await kim.getByRole('heading', { name: 'Camping' }).waitFor();
+  const second = await kim.context().newPage(); second.setDefaultTimeout(9000);
+  await second.goto(kim.url()); await second.getByRole('heading', { name: 'Camping' }).waitFor();
+  for (const w of [kim, second]) await w.evaluate(() => { window.net = 'fail'; });
+  await add(second, 'Tent');
+  await second.getByText('Offline. 1 change').waitFor();
+  kim.removeAllListeners('dialog'); asked.length = 0;
+  kim.on('dialog', async d => {
+    asked.push(d.message());
+    await second.evaluate(() => { window.net = 'ok'; dispatchEvent(new Event('online')); });
+    await new Promise(r => setTimeout(r, 2500));
+    await d.dismiss();
+  });
+  await kim.goto(`/#invite=${inviteOf(admin(s.db, 'add-person', 'Lee'))}`);
+  await kim.getByLabel(/New password/).fill('Lee-password'); await kim.getByRole('button', { name: 'Save and open my lists' }).click();
+  await ok('saying no on an invite leaves the first person to sign in', async () => { await wasAsked(); await freshPage(kim); await kim.getByText('Sign in as Kim').waitFor(); });
+  const owner = () => runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), "SELECT p.name FROM items i JOIN people p ON p.id = i.created_by WHERE i.text = 'Tent'"));`, { DB: s.db });
+  check('another window does not send them as the new person', asked.length === 1 && owner() === '[]', [asked, owner()]);
+  await second.close();
+  await kim.evaluate(() => { window.net = 'ok'; });
+  const enterAs = async who => { await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password').fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
+  await enterAs('Kim'); await kim.getByRole('button', { name: /Camping/ }).click(); await item(kim, 'Tent').waitFor();
+  await ok('they go as the person who made them', async () => { for (let i = 0; owner() !== '[{"name":"Kim"}]'; i++) if (i > 20) throw new Error(owner()); });
+
+  // Edits the server could not keep, not read yet: signing out, or in as someone else, asks too.
+  kim.removeAllListeners('dialog'); kim.on('dialog', d => { asked.push(d.message()); return d.dismiss(); });
+  await kim.evaluate(() => { window.net = 'fail'; });
+  await add(kim, 'Stove');
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec("DELETE FROM items WHERE list_id IN (SELECT id FROM lists WHERE name = 'Camping'); DELETE FROM lists WHERE name = 'Camping'; UPDATE counter SET epoch = 'restored 2'");`, { DB: s.db });
+  await kim.evaluate(() => { location.hash = '#/settings'; }); await kim.getByRole('button', { name: 'Sign out of this device' }).waitFor();
+  asked.length = 0; await kim.evaluate(() => { window.net = 'ok'; });
+  await kim.getByRole('button', { name: 'Sign out of this device' }).click();
+  const unread = kim.getByRole('region', { name: 'Not saved' }).getByText('Stove (Camping)');
+  await ok('signing out asks before dropping an edit refused at that moment', async () => { await unread.waitFor(); check('…and asked once', asked.length === 1, asked); });
+  await kim.evaluate(async () => { await fetch('/api/v1/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); dispatchEvent(new Event('online')); });
+  await kim.getByRole('button', { name: 'Sign in' }).waitFor(); asked.length = 0;
+  await enterAs('Lee');
+  await ok('so does signing in as someone else', async () => { await wasAsked(); await freshPage(kim); await kim.getByText('Sign in as Kim').waitFor(); check('…and asked', asked.length === 1, asked); });
+  await enterAs('Kim'); await ok('and the edit is still shown', () => unread.waitFor());
 
   // The phone's own database keeps the promises that sync.mjs checks with the one in memory.
   const kept = await alex.evaluate(async () => {

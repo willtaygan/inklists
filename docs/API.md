@@ -13,7 +13,8 @@ phone's secure storage and send it as `Authorization: Bearer <token>`. It lasts 
 after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it is. `logout` ends this device's token.
 
 `401 signed_out` on any call means the token is finished: take the lists off the phone and ask for the password. Keep unsent edits
-only for the same person, and ask before somebody else's sign-in drops them.
+only for the same person, and ask before signing out, or somebody else's sign-in, drops them or refused edits not read yet. Do not sync
+between sending a sign-in and storing whose lists these are, or one person's edits go out as the other's.
 
 ## sync: the one main call
 
@@ -60,7 +61,7 @@ nothing and send the same edits, with the same ids, again later.
 
 **`gone` and `rejected` must be shown to the person.** No row comes back for them, and this phone may hold the only copy, such as an item
 added offline to a list the restored copy does not have. Save them in the same transaction that drops the edits, show the text and the
-list's name on every screen until the person has read it, and also after the app was closed. A removal of something `gone` needs no
+list's name on every screen while signed in, until the person has read it, and also after the app was closed. A removal of something `gone` needs no
 message. Keep the names with the edit when it is made: after a restore the rows they came from are no longer on the phone
 (`Store.lost()` in `public/static/core.js`).
 

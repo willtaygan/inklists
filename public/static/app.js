@@ -67,19 +67,28 @@ async function signedOut() {
   tabs?.postMessage('changed');
   go();
 }
-async function enter(person) {
+/** Edits that signing out, or in as someone else, would drop: not sent yet, or refused and not read yet. */
+const unsaved = () => store.waiting.length + store.lost().length;
+/** @param request signs in. No window syncs from before it until the lists here are the new person's, or one person's edits
+ *  would go out under the other's cookie. */
+async function enter(request) {
   clearTimeout(timer);
+  const kept = await alone(async () => {
+    const { person } = await request();
+    await store.load();
+    const was = store.meta.me, n = unsaved();
+    const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
+    const stop = was && !same && n && !confirm(`${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`);
+    await storage.wipe(stop ? { me: was, signed_out: true } : { me: person }, stop || same);
+    return stop ? was : null;
+  });
   await store.load();
-  const was = store.meta.me, n = store.waiting.length;
-  const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
-  if (was && !same && n && !confirm(`${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'has' : 'have'} not been sent. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`)) {
+  tabs?.postMessage('changed');
+  if (kept) {
+    await api('logout').catch(() => {}); // before the page can be used again: a late answer would end the next sign-in
     history.replaceState(null, '', '/#/');
-    await signedOut();
-    await api('logout').catch(() => {});
-    return say(`Sign in as ${was.name} to send what is waiting.`);
+    return go();
   }
-  await alone(() => storage.wipe({ me: person }, same));
-  await store.load();
   navigator.storage?.persist?.();
   history.replaceState(null, '', '/#/');
   go();
@@ -151,7 +160,7 @@ function patch(ul, rows, make, update) {
 const byAge = (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1);
 function show(title, ...parts) {
   document.title = title ? `${title} – InkLists` : 'InkLists';
-  screen.replaceChildren(...parts);
+  screen.replaceChildren(...parts.filter(p => p !== null));
 }
 const back = (to = '#/', label = 'All lists') => h('button', { class: 'link', onclick: () => { location.hash = to; } }, label);
 
@@ -182,8 +191,9 @@ function form(onsubmit, button, ...fields) {
   } }, ...fields, error, submit);
 }
 function signIn() {
-  show('', h('h1', {}, 'InkLists'), form(
-    async ({ name, password }) => enter((await api('login', { name, password, device: deviceName() })).person), 'Sign in',
+  const n = unsaved(), me = store.meta.me;
+  show('', h('h1', {}, 'InkLists'), me && n ? h('p', {}, `${n} ${n === 1 ? 'change' : 'changes'} by ${me.name} ${n === 1 ? 'is' : 'are'} not saved yet. Sign in as ${me.name} to keep ${n === 1 ? 'it' : 'them'}.`) : null, form(
+    async ({ name, password }) => enter(() => api('login', { name, password, device: deviceName() })), 'Sign in',
     h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', required: true })),
     h('label', {}, 'Password', h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true }))),
   h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
@@ -196,7 +206,7 @@ async function welcome(invite) {
       e.status === 0 ? h('button', { class: 'main', onclick: () => welcome(invite) }, 'Try again') : back('#/', 'Go to sign in'));
   }
   show('', h('h1', {}, `Hello, ${name}`), h('p', {}, 'Choose a password. You will use it with your name to sign in.'), form(
-    async ({ password }) => enter((await api('invite/accept', { invite, password, device: deviceName() })).person), 'Save and open my lists',
+    async ({ password }) => enter(() => api('invite/accept', { invite, password, device: deviceName() })), 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
     h('label', {}, 'New password, at least 8 characters', h('input', { name: 'password', type: 'password', autocomplete: 'new-password', minlength: 8, required: true }))));
 }
@@ -336,7 +346,8 @@ async function settingsScreen() {
   const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut() : (error.textContent = e.message); } };
   const leave = act(async () => {
     await pump();
-    if (store.waiting.length && !confirm(`${store.waiting.length} of your changes have not been sent. Sign out and lose them?`)) return;
+    const n = unsaved();
+    if (n && !confirm(`${n} of your changes ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign out and lose ${n === 1 ? 'it' : 'them'}?`)) return;
     await api('logout');
     await alone(() => storage.wipe({}, false)); await store.load(); tabs?.postMessage('changed');
     location.hash = '#/'; go();

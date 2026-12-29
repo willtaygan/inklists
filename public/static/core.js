@@ -82,6 +82,7 @@ export class Store {
   async sync() {
     for (;;) {
       await this.load(); // another tab may have sent or added something
+      if (this.meta.signed_out) return; // … or signed out
       const batch = this.waiting.slice(0, 200);
       const reply = await this.send({ epoch: this.meta.epoch, cursor: this.meta.cursor, now: this.clock(), ops: batch.map(w => whole(w.op)) });
       const me = reply.me ?? this.meta.me;
