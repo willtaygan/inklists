@@ -20,7 +20,8 @@ Both tests start their own private server with an empty database. The second cle
 
 ## Good to know
 
-- It checks for news when opened, when a list is opened, after an edit and on Refresh. A list left open does not change by itself.
+- It checks for news when opened, when a list is opened, after an edit and on Refresh. A list left open does not change by itself, unless
+  the last try failed: then it tries again when the signal returns.
 - Nothing is sent while the app is closed. Unsent changes are kept and go the next time it is opened with a signal.
 - Inviting people and signing out other devices are done in the web app.
 - There is no release key yet, so only test builds. An app signed with one key cannot be updated by an app signed with another.

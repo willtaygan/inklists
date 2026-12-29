@@ -99,6 +99,50 @@ class StoreTest {
         assertFalse(store.undo(undo)); assertFalse(store.view.value.items.getValue(c.target).deleted)
     }
 
+    @Test fun `undo of an add waits for news, and gives way to a change this phone had not seen`() = go {
+        val c = add("Milk"); val undo = store.edit(listOf(c)).undo
+        answer = { reply(items = listOf(ItemRow(c.target, "list-0001", "Milk", changedBy = "p_ann"))) }; store.sync()
+        assertTrue(store.undo(undo)); store.edit(listOf(add("after"))); requests.clear()
+        answer = { reply(items = if (requests.size == 1) listOf(ItemRow(c.target, "list-0001", "Oat milk", changedBy = "p_bob")) else emptyList()) }
+        val heard = Heard(); store.sync(heard = heard)
+        assertTrue(heard.undoLeftOut); assertEquals(0, store.view.value.waiting); assertFalse(store.view.value.items.getValue(c.target).deleted)
+        assertEquals(listOf(0, 1), requests.map { it.ops.size }) // the undo itself was never sent
+    }
+
+    @Test fun `undo of an add nobody touched is sent`() = go {
+        val c = add("Milk"); val undo = store.edit(listOf(c)).undo; store.undo(undo)
+        answer = { reply(items = listOf(ItemRow(c.target, "list-0001", "Milk", changedBy = "p_ann"))) }
+        store.sync(); assertEquals(listOf(1, 1), requests.map { it.ops.size }); assertEquals(undo.single().undoes, requests[1].ops.single().undoes)
+    }
+
+    @Test fun `edits the server could not keep are counted`() = go {
+        store.edit(listOf(add("one"), add("two"), add("three")))
+        answer = { r -> reply().copy(results = r.ops.zip(listOf("applied", "gone", "rejected")) { o, s -> Result(o.id, s) }) }
+        val heard = Heard(); store.sync(heard = heard); assertEquals(2, heard.refused)
+    }
+
+    @Test fun `a person removed and added again keeps their unsent edits, and others are told what went`() = go {
+        store.edit(listOf(add("one")))
+        assertEquals(0, store.enter("https://x.example", "t2", Person("p_new", "ann"))); assertEquals(1, store.view.value.waiting)
+        assertEquals(1, store.enter("https://other.example", "t3", Person("p_other", "Ann"))); assertEquals(0, store.view.value.waiting)
+    }
+
+    @Test fun `a reply for a copy that was read afresh meanwhile is not used`() = runBlocking {
+        val disk = MemoryStorage(); lateinit var s: Store; var n = 0; val asked = mutableListOf<Long>()
+        s = Store(disk) { _, r ->
+            asked += r.cursor
+            if (++n == 2) { disk.commit(true, emptyList(), emptyList(), emptyList(), Meta("", 0, ann, "https://x.example", "t"), false); s.load() } // mended: starts from 0
+            reply(cursor = 50 + n.toLong(), items = if (r.cursor == 0L) listOf(ItemRow("all", "l", "Eggs")) else emptyList())
+        }
+        s.enter("https://x.example", "t", ann); s.sync(); s.sync()
+        assertEquals(listOf(0L, 51L, 0L), asked); assertEquals(setOf("all"), s.view.value.items.keys)
+    }
+
+    @Test fun `an endless reply is cut off`() {
+        val endless = object : java.io.InputStream() { override fun read() = 1; override fun read(b: ByteArray, o: Int, l: Int) = l }
+        assertNull(readAtMost(endless, 100_000)); assertEquals(3, readAtMost("abc".byteInputStream(), 3)!!.size); assertNull(readAtMost("abcd".byteInputStream(), 3))
+    }
+
     @Test fun `undo takes back an added item, and a rename has no undo`() = go {
         val c = add("Milk"); val undo = store.edit(listOf(c)).undo
         assertTrue(store.edit(listOf(Change("item", c.target, mapOf("text" to JsonPrimitive("Tea"))))).undo.isEmpty())

@@ -37,10 +37,38 @@ class StorageTest {
     }
 
     @Test fun waitsForTheDisk() = runBlocking {
-        SqliteStorage(context, name).apply { read(); close() }
-        val db = context.openOrCreateDatabase(name, 0, null)
-        db.rawQuery("PRAGMA journal_mode", null).use { it.moveToFirst(); assertNotEquals("wal", it.getString(0)) }
-        db.close()
+        val s = SqliteStorage(context, name)
+        fun setting(which: String) = runBlocking { s.tx { rawQuery("PRAGMA $which", null).use { it.moveToFirst(); it.getString(0) } } }
+        assertNotEquals("wal", setting("journal_mode")); assertEquals("FULL", "2", setting("synchronous"))
+        s.close()
+    }
+
+    private fun damage(from: Long) = java.io.RandomAccessFile(context.getDatabasePath(name), "rw").use { f -> f.seek(from); while (f.filePointer < f.length()) f.write(0x5A) }
+    private val meta = Meta("e", 9, Person("p", "Ann"), "https://x.example", "locked")
+
+    @Test fun savesUnsentEditsFromADamagedFile() = runBlocking {
+        SqliteStorage(context, name).apply { add(listOf(edit(1), edit(2))); commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, emptyList(), meta, false); close() }
+        damage(from = 15 * 4096L)
+        val s = SqliteStorage(context, name); val r = s.read()
+        assertEquals("starts again from nothing, still signed in", meta.copy(epoch = "", cursor = 0), r.meta); assertTrue(r.items.isEmpty())
+        assertEquals(listOf(edit(1, base = 0), edit(2, base = 0)), r.waiting.map { it.kept }); assertFalse(s.lost)
+        s.add(listOf(edit(3))); assertEquals(3, s.read().waiting.size); s.close()
+        assertFalse(java.io.File("${context.getDatabasePath(name)}-damaged").exists())
+    }
+
+    @Test fun saysSoWhenADamagedFileCannotBeRead() = runBlocking {
+        SqliteStorage(context, name).apply { add(listOf(edit(1))); commit(false, emptyList(), emptyList(), emptyList(), meta, false); close() }
+        damage(from = 0)
+        val s = SqliteStorage(context, name); assertNull(s.read().meta.me); assertTrue(s.lost)
+        s.add(listOf(edit(2))); assertEquals(1, s.read().waiting.size); s.close()
+    }
+
+    @Test fun writesNothingToADamagedFileUntilMended() = runBlocking {
+        val s = SqliteStorage(context, name).apply { commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, emptyList(), meta, false); close() }
+        damage(from = 15 * 4096L)
+        assertThrows(android.database.sqlite.SQLiteDatabaseCorruptException::class.java) { runBlocking { s.commit(true, emptyList(), emptyList(), emptyList(), meta.copy(cursor = 10), false) } }
+        assertTrue(s.damaged); assertThrows(android.database.sqlite.SQLiteDatabaseCorruptException::class.java) { runBlocking { s.add(listOf(edit(1))) } }
+        assertEquals(0L, s.read().meta.cursor); assertFalse(s.damaged); s.close()
     }
 
     @Test fun locksTheToken() {

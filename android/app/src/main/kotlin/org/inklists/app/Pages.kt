@@ -23,7 +23,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mudita.mmd.components.checkbox.TriStateCheckboxMMD
-import com.mudita.mmd.components.lazy.LazyColumnMMD
 import com.mudita.mmd.components.text.TextMMD
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -31,7 +30,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.inklists.core.*
 
 private const val KEEP_REMOVED_MS = 30 * 86_400_000L
-private val NONE = PaddingValues(0.dp)
 
 private fun item(id: String, field: String, value: Boolean, onlyIfDone: Boolean = false) = Change("item", id, mapOf(field to JsonPrimitive(value)), onlyIfDone = onlyIfDone)
 private fun changes(n: Int) = if (n == 1) "1 change" else "$n changes"
@@ -76,8 +74,8 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
         busy = true; error = ""; app.notice = ""
         scope.launch { error = app.signIn(address, name, password) ?: ""; busy = false }
     }
-    Page("Sign in", buttons = { OtherButton("Use invite") { if (!busy) onInvite() }; MainButton(if (busy) "Signing in…" else "Sign in", ::go) }) {
-        Notice(app.notice); Notice(error); Unsent(view)
+    Page("Sign in", error = error, buttons = { OtherButton("Use invite") { if (!busy) onInvite() }; MainButton(if (busy) "Signing in…" else "Sign in", ::go) }) {
+        Notice(app.notice); Unsent(view)
         Box("Server address", address, { address = it }, type = KeyboardType.Uri)
         Box("Your name", name, { name = it }, capitals = KeyboardCapitalization.Words)
         Box("Password", password, { password = it }, secret = true, onDone = ::go)
@@ -106,13 +104,14 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
         }
     }
     val f = found
-    Page(if (f == null) "Use an invite" else "Hello, ${f.second}", buttons = { OtherButton("Back") { if (!busy) { if (f != null) found = null else onBack() } }; MainButton(if (busy) "One moment…" else if (f == null) "Next" else "Save", ::go) }) {
-        Notice(error); Unsent(view)
+    Page(if (f == null) "Use an invite" else "Hello, ${f.second}", error = error, buttons = { OtherButton("Back") { if (!busy) { if (f != null) found = null else onBack() } }; MainButton(if (busy) "One moment…" else if (f == null) "Next" else "Save", ::go) }) {
+        Unsent(view)
         if (f == null) {
             Box("Invite link", link, { link = it }, focus = true, type = KeyboardType.Uri, onDone = ::go)
             Words("Copy the whole link you were sent, then hold a finger in the box and choose Paste.")
         } else {
-            Box("New password", password, { password = it }, focus = true, secret = true, onDone = ::go)
+            // Whose server gets it: an invite link can come from anyone.
+            Box("New password for ${f.first.server.substringAfter("://")}", password, { password = it }, focus = true, secret = true, onDone = ::go)
             Words("At least 8 characters. You will use it with your name to sign in. Your other devices will be signed out.")
         }
     }
@@ -126,7 +125,7 @@ fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
     Page(if (archived) "Archived lists" else "Lists", onBack = if (archived) nav::back else null, action = if (archived) null else "Settings" to { nav.open("settings") }, scroll = false,
         buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
         if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else "No lists yet. Make your first one, like “Groceries”.")
-        LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
+        Rows(lists.map { it.id }) {
             items(lists) { l -> BigRow(l.name, left[l.id]?.let { "$it left" } ?: "Nothing left") { nav.open("list/${l.id}") } }
         }
         Status(app, view)
@@ -159,8 +158,8 @@ private fun TypePage(app: InkLists, nav: Nav, title: String, label: String, befo
         saving = true // so pressing twice makes one list
         save(t) { saving = false }
     }
-    Page(title, onBack = nav::back, buttons = { val o = other ?: ("Cancel" to nav::back); OtherButton(o.first, o.second); MainButton(button, ::go) }) {
-        Notice(app.notice); Notice(error)
+    Page(title, onBack = nav::back, error = error, buttons = { val o = other ?: ("Cancel" to nav::back); OtherButton(o.first, o.second); MainButton(button, ::go) }) {
+        Notice(app.notice)
         Box(label, text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = ::go)
     }
 }
@@ -177,7 +176,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
     }) {
         if (list.archived) Notice("This list is archived.")
         if (open.isEmpty() && ticked.isEmpty()) Words("Nothing on this list yet.")
-        LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
+        Rows((open + ticked).map { it.id to it.done }) {
             // No keys: with them, ticking the top row would scroll the list down after it.
             items(open) { ItemLine(app, nav, it) }
             if (ticked.isNotEmpty()) item {
@@ -225,8 +224,8 @@ fun AddPage(app: InkLists, view: View, nav: Nav, listId: String) {
             if (leave) nav.backFrom("add/$listId")
         }
     }
-    Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::back, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
-        Notice(app.notice); Notice(error)
+    Page("Add to ${view.lists[listId]?.name ?: "list"}", onBack = nav::back, error = error, buttons = { OtherButton("Done") { add(leave = true) }; MainButton("Add") { add(leave = false) } }) {
+        Notice(app.notice)
         Box("Item", text, { text = it }, focus = true, showLabel = false, singleLine = false, capitals = KeyboardCapitalization.Sentences, onDone = { add(leave = false) })
         if (added.isNotEmpty()) TextMMD("Added: $added", Modifier.padding(horizontal = SIDE), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -258,7 +257,7 @@ fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
     val rows = remember(view) { val since = System.currentTimeMillis() - KEEP_REMOVED_MS; view.items.values.filter { it.list == id && it.deleted && (it.deletedAt ?: 0) > since }.sortedByDescending { it.deletedAt } }
     Page("Removed items", onBack = nav::back, scroll = false) {
         Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.")
-        LazyColumnMMD(Modifier.weight(1f), contentPadding = NONE) {
+        Rows(rows.map { it.id }) {
             items(rows) { i ->
                 Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), verticalAlignment = Alignment.CenterVertically) {
                     TextMMD(i.text, Modifier.weight(1f).padding(start = SIDE), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -291,22 +290,24 @@ fun SignOutPage(app: InkLists, view: View, nav: Nav) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var losing by remember { mutableStateOf<Int?>(null) }
+    var losing by remember { mutableIntStateOf(0) }
+    var asked by remember { mutableStateOf(false) }
     BackHandler(busy) {}
     fun go() {
         if (busy) return
         busy = true; error = ""
         scope.launch {
-            val agreed = losing
             val unsent = app.sendBeforeLeaving()
-            if (unsent > (agreed ?: 0)) losing = unsent else error = app.signOut(unsent) ?: ""
+            if (unsent <= losing) error = app.signOut(unsent, anyway = asked) ?: ""
+            if (unsent > losing || error.isNotEmpty()) asked = true
+            losing = unsent
             busy = false
         }
     }
     val n = losing
-    Page("Sign out", onBack = { if (!busy) nav.back() }, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (n != null) "Sign out now" else "Sign out", ::go) }) {
-        Notice(error)
+    Page("Sign out", onBack = { if (!busy) nav.back() }, error = error, buttons = { OtherButton("Cancel") { if (!busy) nav.back() }; MainButton(if (busy) "One moment…" else if (asked) "Sign out now" else "Sign out", ::go) }) {
         Words("The lists are taken off this phone. They stay on the server and on everyone's other devices.")
-        if (n != null) Words("${changes(n)} made on this phone could not be sent. Signing out now loses ${if (n == 1) "it" else "them"}.", bold = true)
+        if (asked && n > 0) Words("${changes(n)} made on this phone could not be sent. Signing out now loses ${if (n == 1) "it" else "them"}.", bold = true)
+        if (asked) Words("If InkLists cannot be reached, it still counts this phone as signed in. Sign it out later in the web app.", bold = true)
     }
 }

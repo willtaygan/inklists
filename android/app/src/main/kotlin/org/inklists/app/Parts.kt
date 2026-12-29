@@ -1,10 +1,15 @@
 package org.inklists.app
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -23,6 +28,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -47,6 +55,7 @@ import com.mudita.mmd.R
 import com.mudita.mmd.components.buttons.ButtonMMD
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
+import com.mudita.mmd.components.lazy.LazyColumnMMD
 import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldDefaultsMMD
 import com.mudita.mmd.components.text_field.TextFieldMMD
@@ -71,9 +80,10 @@ fun Page(
     onBack: (() -> Unit)? = null,
     action: Pair<String, () -> Unit>? = null,
     scroll: Boolean = true,
+    error: String = "",
     buttons: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
-) = Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding()) {
+) = Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding().ignoreStrayTaps(Unit)) {
     TopAppBarMMD(
         title = { TextMMD(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
@@ -87,7 +97,7 @@ fun Page(
         showDivider = false, // the kit draws it 1 dp thin, not the 3 dp of its own guidelines
     )
     HorizontalDividerMMD(thickness = EDGE)
-    if (scroll) Scrolling(Modifier.weight(1f).fillMaxWidth(), content) else Column(Modifier.weight(1f).fillMaxWidth(), content = content)
+    if (scroll) Scrolling(Modifier.weight(1f).fillMaxWidth(), error, content) else Column(Modifier.weight(1f).fillMaxWidth(), content = content)
     if (buttons != null) {
         HorizontalDividerMMD(thickness = EDGE)
         Row(Modifier.fillMaxWidth().padding(horizontal = SIDE, vertical = 5.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically, buttons)
@@ -102,11 +112,13 @@ private val LocalRoom = compositionLocalOf { Dp.Infinity }
  * the kit's lists alone and need more height than is left above a keyboard, so here the bar gives way and the arrows stay.
  */
 @Composable
-private fun Scrolling(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) = Row(modifier) {
+private fun Scrolling(modifier: Modifier, error: String, content: @Composable ColumnScope.() -> Unit) = Row(modifier) {
     val state = rememberScrollState()
+    LaunchedEffect(error) { if (error.isNotEmpty()) state.scrollTo(0) } // it is at the top, and the person may be further down
     val scope = rememberCoroutineScope()
     var height by remember { mutableIntStateOf(0) }
-    Column(Modifier.weight(1f).fillMaxHeight().onSizeChanged { height = it.height }.verticalScroll(state)) {
+    Column(Modifier.weight(1f).fillMaxHeight().onSizeChanged { height = it.height }.verticalScroll(state, flingBehavior = NoGliding)) {
+        Notice(error)
         CompositionLocalProvider(LocalRoom provides if (height == 0) Dp.Infinity else with(LocalDensity.current) { height.toDp() }) { content() }
     }
     if (state.maxValue in 1 until Int.MAX_VALUE) Column(Modifier.width(44.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -130,6 +142,36 @@ private fun Scrolling(modifier: Modifier, content: @Composable ColumnScope.() ->
         }
         arrow(up = false)
     }
+}
+
+private object NoGliding : FlingBehavior { override suspend fun ScrollScope.performFling(initialVelocity: Float) = initialVelocity }
+
+/** E Ink shows a change late, so people tap twice, or tap what was there a moment ago. */
+private const val STRAY_MS = 600L
+
+/** Ignore taps for a moment after [what] is on the screen changes places, and a tap that was under way when it did. */
+@Composable
+fun Modifier.ignoreStrayTaps(what: Any): Modifier {
+    val moved by rememberUpdatedState(remember(what) { SystemClock.uptimeMillis() })
+    return pointerInput(Unit) {
+        awaitPointerEventScope {
+            var pressed = 0L
+            while (true) {
+                val e = awaitPointerEvent(PointerEventPass.Initial)
+                if (e.changes.any { it.changedToDownIgnoreConsumed() }) pressed = SystemClock.uptimeMillis()
+                if (pressed < moved + STRAY_MS) e.changes.forEach { it.consume() }
+            }
+        }
+    }
+}
+
+/** The kit's list, for rows of [rowHeight]. [order]: which rows, in which order. */
+@Composable
+fun ColumnScope.Rows(order: Any, content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    // The kit moves 4 rows at a time. With large text fewer fit, and some would never be seen.
+    val step by remember { derivedStateOf { state.layoutInfo.run { visibleItemsInfo.count { it.offset >= 0 && it.offset + it.size <= viewportEndOffset } }.coerceIn(1, 4) } }
+    LazyColumnMMD(Modifier.weight(1f).ignoreStrayTaps(order), state, PaddingValues(0.dp), scrollStep = step, content = content)
 }
 
 @Composable

@@ -3,12 +3,14 @@ package org.inklists.app
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.SystemClock
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -20,9 +22,17 @@ import kotlinx.serialization.KSerializer
 import org.inklists.core.*
 
 /** The phone's own database. Each method is one transaction: it happens completely or not at all. */
-class SqliteStorage(context: Context, name: String? = "inklists.db") : Storage {
-    private val helper = object : SQLiteOpenHelper(context, name, null, 1) {
-        // Android's default may lose the last saves when the battery dies. This waits until they are really on the disk.
+class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
+    private val file: File = context.getDatabasePath(name)
+    private val aside = File("$file-damaged")
+    /** The file turned out to be damaged. Nothing more is written until [read] has mended it. */
+    @Volatile var damaged = false; private set
+    /** Mending could not save every unsent edit. The app clears this once it has told the person. */
+    @Volatile var lost = false
+
+    // Android's own answer to a damaged file is to delete it, and the unsent edits with it. This one only takes note.
+    private val helper = object : SQLiteOpenHelper(context, name, null, 1, { damaged = true }) {
+        // Whatever this phone's default is, wait until a save is really on the disk: the battery may die.
         init { setWriteAheadLoggingEnabled(false) }
         override fun onConfigure(db: SQLiteDatabase) { db.execSQL("PRAGMA synchronous = FULL") }
         override fun onCreate(db: SQLiteDatabase) {
@@ -34,7 +44,8 @@ class SqliteStorage(context: Context, name: String? = "inklists.db") : Storage {
         override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = error("No newer version yet")
     }
 
-    private suspend fun <T> tx(work: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
+    internal suspend fun <T> tx(work: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
+        if (damaged) throw SQLiteDatabaseCorruptException("not mended yet")
         val db = helper.writableDatabase
         db.beginTransaction()
         try { db.work().also { db.setTransactionSuccessful() } } finally { db.endTransaction() }
@@ -49,7 +60,42 @@ class SqliteStorage(context: Context, name: String? = "inklists.db") : Storage {
     private fun SQLiteDatabase.meta(meta: Meta) = put("meta", 1L, Meta.serializer(), meta)
     private fun SQLiteDatabase.forgetBases() { for ((key, e) in all("waiting", Kept.serializer())) put("waiting", key, Kept.serializer(), e.noBase()) }
 
-    override suspend fun read() = tx {
+    override suspend fun read(): Saved {
+        if (!damaged && !aside.exists()) try { return readAll() } catch (e: SQLiteDatabaseCorruptException) { damaged = true } catch (e: IllegalArgumentException) { damaged = true }
+        mend()
+        return readAll()
+    }
+
+    /**
+     * Start a new file with what can still be read of the sign-in and the unsent edits; the lists come back from the server.
+     * The damaged file goes last, so this can stop anywhere and be done again.
+     */
+    private suspend fun mend() {
+        withContext(Dispatchers.IO) {
+            helper.close()
+            if (damaged && !aside.exists()) { File("$file-journal").renameTo(File("$aside-journal")); check(file.renameTo(aside)) } else if (damaged) SQLiteDatabase.deleteDatabase(file)
+        }
+        damaged = false
+        var meta = Meta(); val edits = mutableListOf<Kept>(); var whole = false
+        withContext(Dispatchers.IO) {
+            try {
+                SQLiteDatabase.openDatabase(aside.path, null, SQLiteDatabase.OPEN_READWRITE, {}).use { db ->
+                    db.all("meta", Meta.serializer()).firstOrNull()?.let { meta = it.second }
+                    db.rawQuery("SELECT row FROM waiting ORDER BY rowid", null).use { c -> while (c.moveToNext()) edits += json.decodeFromString(Kept.serializer(), c.getString(0)) }
+                    whole = meta.me != null || edits.isEmpty()
+                }
+            } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
+        }
+        tx {
+            delete("waiting", null, null)
+            for (e in edits) put("waiting", null, Kept.serializer(), e.noBase())
+            meta(meta.copy(epoch = "", cursor = 0))
+        }
+        if (!whole) lost = true
+        withContext(Dispatchers.IO) { SQLiteDatabase.deleteDatabase(aside) }
+    }
+
+    private suspend fun readAll() = tx {
         Saved(all("meta", Meta.serializer()).firstOrNull()?.second ?: Meta(), all("lists", ListRow.serializer()).map { it.second },
             all("items", ItemRow.serializer()).map { it.second }, all("waiting", Kept.serializer()).map { Waiting(it.first, it.second) })
     }

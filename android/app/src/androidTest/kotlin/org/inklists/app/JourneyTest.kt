@@ -27,15 +27,21 @@ class JourneyTest {
     private fun gone(text: String) = phone.waitUntilDoesNotExist(hasText(text, substring = true), 20_000)
     private fun press(text: String) {
         val button = hasText(text) and hasClickAction()
-        try { phone.waitUntilAtLeastOneExists(button, 20_000); phone.onNode(button).performClick() } catch (e: Throwable) {
+        try { phone.waitUntilAtLeastOneExists(button, 20_000); settle(); phone.onNode(button).performClick() } catch (e: Throwable) {
             throw AssertionError("No $text. On screen: " + phone.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().map { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text) }, e)
         }
     }
+    /** The app ignores taps just after things moved, and the keyboard, which is another program, moves them too. */
+    private fun settle() {
+        var before = -1; var still = 0
+        while (still < 7) { phone.waitForIdle(); val now = phone.activity.window.decorView.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom; if (now == before) still++ else still = 0; before = now; Thread.sleep(100) }
+    }
     private fun type(box: String, text: String) { phone.onNode(hasContentDescription(box) and hasSetTextAction()).performTextReplacement(text) }
     private fun box(item: String) = phone.onNode(isToggleable() and hasText(item))
-    private fun tick(item: String) = box(item).performClick()
+    private fun tick(item: String) { settle(); box(item).performClick() }
     private fun ticked(item: String, on: Boolean) = phone.waitUntil(20_000) { phone.onAllNodes(isToggleable() and hasText(item) and (if (on) isOn() else isOff())).fetchSemanticsNodes().size == 1 }
-    private fun back() = phone.onNodeWithContentDescription("Back").performClick()
+    private fun back() { settle(); phone.onNodeWithContentDescription("Back").performClick() }
+    private fun pencil(item: String) { settle(); phone.onNodeWithContentDescription("Edit $item", substring = true).performClick() }
     private fun sent() = phone.waitUntil(20_000) { (phone.activity.application as InkLists).store.view.value.waiting == 0 }
     private fun waiting() = (phone.activity.application as InkLists).store.view.value.waiting
     private fun shot(name: String) {
@@ -50,7 +56,7 @@ class JourneyTest {
         see("Server address"); shot("01-sign-in")
         phone.onNodeWithText("New here", substring = true).assertIsDisplayed(); phone.onNodeWithContentDescription("Scroll down").assertDoesNotExist() // it all fits
         type("Server address", "http://lists.example.com"); type("Your name", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
-        signIn("wrong"); see("do not match")
+        signIn("wrong"); see("do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
         signIn("A-password"); see("No lists yet")
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
         press("Add"); type("Item", "Eggs"); press("Add"); see("Added: Eggs"); shot("03-add"); type("Item", "Milk"); press("Add"); see("Added: Milk"); type("Item", "Bread"); press("Done"); see("Options")
@@ -67,11 +73,11 @@ class JourneyTest {
     @Test fun step2_newLabels() {
         press("Groceries"); see("Oat bran"); see("New"); shot("02-list")
         // The words tick, the pencil edits.
-        phone.onNodeWithText("Oat bran", useUnmergedTree = true).performClick(); ticked("Oat bran", true); phone.onNodeWithText("Edit item").assertDoesNotExist()
+        settle(); phone.onNodeWithText("Oat bran", useUnmergedTree = true).performClick(); ticked("Oat bran", true); phone.onNodeWithText("Edit item").assertDoesNotExist()
         press("Undo"); ticked("Oat bran", false)
-        phone.onNodeWithContentDescription("Edit Oat bran").performClick(); see("Edit item"); shot("04-edit"); back(); see("New"); ticked("Oat bran", false)
+        pencil("Oat bran"); see("Edit item"); shot("04-edit"); back(); see("New"); ticked("Oat bran", false)
         back(); see("New list"); press("Groceries"); see("Oat bran"); phone.onNodeWithText("New").assertDoesNotExist()
-        press("Options"); shot("05-options"); press("Removed items"); see("Milk"); shot("06-removed"); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Nothing was removed", or = "Mistake")
+        press("Options"); shot("05-options"); press("Removed items"); see("Milk"); shot("06-removed"); settle(); phone.onNodeWithContentDescription("Restore Milk").performClick(); see("Nothing was removed", or = "Mistake")
         back(); back(); see("Milk"); sent()
         back(); shot("07-lists")
     }
@@ -98,12 +104,23 @@ class JourneyTest {
     @Test fun step8_longListAndSettings() {
         press("Camping"); see("Item 1"); shot("10-long-list"); sameHeights()
         // A long item is whole in Edit, and its box stays above the keyboard, so what is typed is in sight.
-        phone.onNodeWithContentDescription("Edit A long one", substring = true).performClick(); see("mallet from the shed")
+        pencil("A long one"); see("mallet from the shed")
         val edit = phone.onNode(hasContentDescription("Item") and hasSetTextAction()); edit.performTextInput(" today"); shot("15-edit-long")
-        edit.fetchSemanticsNode().let { assertEquals(it.size.height.toFloat(), it.boundsInRoot.height, 1f) }
+        edit.fetchSemanticsNode().let { assertEquals(it.size.height.toFloat(), it.boundsInRoot.height, 1f)
+            val window = phone.activity.window.decorView; val keys = window.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+            assertTrue("the keyboard is open", keys > 0); assertTrue(it.boundsInWindow.bottom <= window.height - keys) }
         press("Save"); see("Options")
+        // A second tap, while the rows have just moved up under the finger, ticks nothing.
+        settle(); val spot = box("Item 1").fetchSemanticsNode().boundsInRoot.center
+        phone.onRoot().performTouchInput { click(spot) }; phone.waitUntil(5_000) { box("Item 2").fetchSemanticsNode().boundsInRoot.contains(spot) }
+        phone.onRoot().performTouchInput { click(spot) }; Thread.sleep(300); ticked("Item 2", false); press("Undo"); ticked("Item 1", false)
+        // Nor does one that lands just after a page opened.
+        back(); see("New list"); settle(); val row = phone.onNode(hasText("Camping") and hasClickAction()).fetchSemanticsNode().boundsInRoot.center
+        phone.onRoot().performTouchInput { click(row) }; see("Item 1"); phone.onRoot().performTouchInput { click(row) }; Thread.sleep(300)
+        assertEquals(0, phone.onAllNodes(isToggleable() and isOn()).fetchSemanticsNodes().size); see("Options"); settle()
         box("Item 1").assertIsDisplayed(); phone.onRoot().performTouchInput { swipeUp(startY = 500f, endY = 200f) }
         phone.waitUntil(5_000) { phone.onAllNodes(isToggleable() and hasText("Item 1")).fetchSemanticsNodes().isEmpty() }; see("Item 6"); shot("11-scrolled")
+        pencil("Item 6"); see("Edit item"); back(); see("Item 6"); phone.onNode(isToggleable() and hasText("Item 1")).assertDoesNotExist() // still where it was
         back(); press("Settings"); shot("12-settings"); press("Sign out of this phone"); shot("13-sign-out"); press("Sign out"); see("Server address")
         phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting())
     }
@@ -114,7 +131,12 @@ class JourneyTest {
     }
 
     @Test fun step9_invite() {
-        press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee")
-        type("New password", "short"); press("Save"); see("at least 8 characters."); type("New password", "Dee-password"); shot("14-invite"); press("Save"); see("Groceries")
+        press("Use invite"); type("Invite link", "$server/#invite=${args.getString("invite")}"); press("Next"); see("Hello, Dee"); see("New password for 10.0.2.2")
+        val box = "New password for ${server.substringAfter("://")}"; type(box, "short"); press("Save"); see("at least 8 characters."); type(box, "Dee-password"); shot("14-invite"); press("Save"); see("Groceries")
+    }
+    @Test fun step10_signOutWithoutTheServer() {
+        see("Offline"); press("Groceries"); addItems("Never sent"); back(); press("Settings"); press("Sign out of this phone"); press("Sign out")
+        see("1 change made on this phone could not be sent"); see("still counts this phone as signed in"); shot("17-sign-out-offline"); press("Sign out now"); see("Server address")
+        phone.onNodeWithText("Groceries").assertDoesNotExist(); assertEquals(0, waiting()); assertNull((phone.activity.application as InkLists).store.view.value.meta.token)
     }
 }

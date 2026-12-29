@@ -23,6 +23,15 @@ class Refused(val status: Int, val error: String, override val message: String) 
 
 class SignedIn(val token: String, val person: Person)
 
+/** Far more than any household's lists. Something that sends more is not InkLists, and must not fill the phone's memory. */
+private const val MAX_REPLY = 8_000_000
+
+/** Null when there is more than [max]. */
+internal fun readAtMost(from: java.io.InputStream, max: Int): ByteArray? {
+    val all = java.io.ByteArrayOutputStream(); val part = ByteArray(16_384)
+    while (true) { val n = from.read(part); if (n < 0) return all.toByteArray(); if (all.size() + n > max) return null; all.write(part, 0, n) }
+}
+
 /** The calls of docs/API.md that the phone uses. */
 class Api(private val device: String, private val timeoutMs: Int = 15_000) {
 
@@ -66,7 +75,7 @@ class Api(private val device: String, private val timeoutMs: Int = 15_000) {
                 // Not in streaming mode: that hides what a 401 reply says.
                 c.outputStream.use { it.write(body.toString().encodeToByteArray()) }
                 status = c.responseCode
-                text = (if (status >= 400) c.errorStream else c.inputStream)?.use { it.readBytes().decodeToString() } ?: ""
+                text = (if (status >= 400) c.errorStream else c.inputStream)?.use { readAtMost(it, MAX_REPLY)?.decodeToString() ?: throw strange(status) } ?: ""
             } finally { c.disconnect() }
         } catch (e: IOException) {
             throw Refused(0, "no_answer", "Could not reach ${server.substringAfter("://")}. Check the address and your signal.")

@@ -29,6 +29,7 @@ class InkLists : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val safe = Safe()
     private val api = Api(if (Build.MANUFACTURER.contains("mudita", true)) "Mudita Kompakt" else "${Build.MANUFACTURER} ${Build.MODEL}".take(60))
+    private lateinit var storage: SqliteStorage
     lateinit var store: Store private set
 
     /** null until the lists are read from the phone, then whether that worked. */
@@ -51,7 +52,8 @@ class InkLists : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        store = Store(SqliteStorage(this), phoneClock(this)) { meta, request -> api.sync(meta.server, token(meta), request) }
+        storage = SqliteStorage(this)
+        store = Store(storage, phoneClock(this)) { meta, request -> api.sync(meta.server, token(meta), request) }
         open()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { scope.launch { if (visible && problem.isNotEmpty()) sync() } }
@@ -61,10 +63,17 @@ class InkLists : Application() {
     private fun open() {
         ready = null
         scope.launch {
-            ready = try { store.load(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
+            ready = try { store.load(); tellLost(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
             if (ready == true) for (x in wanted) syncNow()
         }
     }
+
+    /** The phone's file was found damaged: start afresh from what could be saved of it. True if that was needed. */
+    private suspend fun mended(): Boolean {
+        if (!storage.damaged) return false
+        return try { store.load(); undo = null; tellLost(); sync(); true } catch (e: Exception) { if (e is CancellationException) throw e; false }
+    }
+    private fun tellLost() { if (storage.lost) { storage.lost = false; notice = "The lists saved on this phone were damaged. Changes it had not sent yet may be lost." } }
 
     private fun token(meta: Meta): String = try { safe.open(meta.token!!) } catch (e: GeneralSecurityException) { throw KeyLost() } catch (e: IllegalArgumentException) { throw KeyLost() }
     private class KeyLost : Exception()
@@ -78,9 +87,9 @@ class InkLists : Application() {
     private suspend fun syncNow() {
         retry?.cancel()
         if (!store.view.value.meta.signedIn) { refreshing = false; return }
-        val seen = mutableSetOf<String>()
+        val seen = mutableSetOf<String>(); val heard = Heard()
         try {
-            store.sync(seen)
+            store.sync(seen, heard)
             problem = ""
         } catch (e: Refused) {
             if (e.signedOut) forgetSession("You were signed out of InkLists.") else problem = if (e.status == 0) "Offline" else "InkLists is not answering"
@@ -89,8 +98,10 @@ class InkLists : Application() {
             try { store.forgetToken() } catch (e: Exception) { if (e is CancellationException) throw e; problem = FULL }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            problem = FULL
+            if (!mended()) problem = FULL
         } finally { refreshing = false }
+        if (heard.refused > 0) notice = if (heard.refused == 1) "1 change was not kept: what it changed is gone from InkLists." else "${heard.refused} changes were not kept: what they changed is gone from InkLists."
+        if (heard.undoLeftOut) notice = LEFT_ALONE
         if (store.view.value.meta.signedIn) for (id in seen) news[id] = Unit
         if (problem.isNotEmpty() && visible && store.view.value.waiting > 0) retry = scope.launch { delay(RETRY_MS); sync() }
     }
@@ -106,14 +117,14 @@ class InkLists : Application() {
     }
     fun undoLast() = saving {
         val last = undo ?: return@saving // a double tap undoes one thing: the second finds nothing
-        if (!store.undo(last.second)) notice = "Someone else has changed that since, so it was left alone."
+        if (!store.undo(last.second)) notice = LEFT_ALONE
         undo = null
     }
     private fun saving(failed: () -> Unit = {}, work: suspend () -> Unit) {
         scope.launch {
             editing.withLock {
                 notice = ""
-                try { work(); sync() } catch (e: Exception) { if (e is CancellationException) throw e; notice = NOT_SAVED; failed() }
+                try { work(); sync() } catch (e: Exception) { if (e is CancellationException) throw e; val fresh = mended(); if (!fresh || notice.isEmpty()) notice = if (fresh) AGAIN else NOT_SAVED; failed() }
             }
         }
     }
@@ -136,17 +147,20 @@ class InkLists : Application() {
         // Tried before an invite is used up for nothing. A damaged key would block signing in for good, so make a new one.
         try { safe.open(safe.lock("test")) } catch (_: Exception) { safe.forget(); safe.open(safe.lock("test")) }
         val (server, r) = call()
-        store.enter(server, safe.lock(r.token), r.person)
-        undo = null; news.clear(); problem = ""; notice = ""
+        val who = store.view.value.meta.me?.name
+        val lost = store.enter(server, safe.lock(r.token), r.person)
+        undo = null; news.clear(); problem = ""
+        notice = if (lost == 0) "" else "${if (lost == 1) "1 change" else "$lost changes"} by $who, never sent, ${if (lost == 1) "was" else "were"} removed from this phone."
         sync()
     }
 
     /** Send what can be sent. Returns how many edits are still unsent. */
     suspend fun sendBeforeLeaving(): Int { if (store.view.value.waiting > 0) syncNow(); return store.view.value.waiting }
-    suspend fun signOut(losing: Int): String? = trying {
+    /** [anyway]: the person knows InkLists cannot be told now, and wants the lists off this phone all the same. */
+    suspend fun signOut(losing: Int, anyway: Boolean): String? = trying {
         val meta = store.view.value.meta
         if (meta.signedIn) {
-            try { api.logout(meta.server, token(meta)) } catch (e: Refused) { if (!e.signedOut) throw e } catch (_: KeyLost) {}
+            try { api.logout(meta.server, token(meta)) } catch (e: Refused) { if (!e.signedOut && !anyway) throw e } catch (_: KeyLost) {}
         }
         store.leave(losing)
         forgetSession("")
@@ -158,6 +172,8 @@ class InkLists : Application() {
         catch (e: Exception) { if (e is CancellationException) throw e; NOT_SAVED }
 
     private companion object {
+        const val LEFT_ALONE = "Someone else has changed that since, so it was left alone."
+        const val AGAIN = "That was not saved. Please try again."
         const val UNSAFE = "This phone's secure storage is not working. Restart the phone and try again."
         const val FULL = "This phone could not save the lists"
         const val NOT_SAVED = "This phone could not save that. Free some space and try again."

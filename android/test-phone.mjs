@@ -44,7 +44,7 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
   await adb('shell', 'pm', 'clear', APP);
   await signal(true);
   try {
-    await instrument('StorageTest', 4);
+    await instrument('StorageTest', 7);
     await step('step1_signInAddTickUndoClear');
     ok('server: Milk was cleared, Bread is ticked, the undone add is gone', await has('Milk', { done: true, deleted: true }) && await has('Bread', { done: true, deleted: false }) && await has('Mistake', { deleted: true }) && await has('Eggs', { done: false, deleted: false }));
     const list = (await items())[0].list;
@@ -73,6 +73,8 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     await step('step8_longListAndSettings');
     ok('server: the phone has no sign-in left', (await call(server, 'devices', {}, tokens.A)).devices.filter(d => d.person === 'A').length === 1);
     await step('step9_invite');
+    await signal(false);
+    await step('step10_signOutWithoutTheServer');
   } catch (e) { ok(e.message, false); } finally {
     await signal(true).catch(() => {});
     const shots = join(here, 'build', 'screens'); mkdirSync(shots, { recursive: true });

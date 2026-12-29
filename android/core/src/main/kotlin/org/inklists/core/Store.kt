@@ -52,6 +52,9 @@ class Edited(val ops: List<Op>, val undo: List<Change>)
 /** What to show: the server's rows with this phone's waiting edits on top. */
 class View(val meta: Meta, val lists: Map<String, ListRow>, val items: Map<String, ItemRow>, val waiting: Int)
 
+/** What a sync has to tell the person: how many edits the server could not keep, and whether an undo was left out. */
+class Heard { var refused = 0; var undoLeftOut = false }
+
 fun Kept.noBase() = copy(op = op.copy(base = 0))
 
 fun newId(): String = UUID.randomUUID().toString()
@@ -146,8 +149,9 @@ class Store(
     }
 
     /**
-     * Save an undo made by [edit]. An added item that someone else has changed since is theirs too, so it stays: the
-     * server cannot tell. The server itself leaves alone every other kind of change someone has made since.
+     * Save an undo made by [edit]. An added item that someone else has changed since is theirs too, so it stays. The server
+     * cannot tell, so [sync] looks once more just before sending. The server itself leaves alone every other kind of change
+     * someone has made since.
      * Returns false when there was nothing left to undo.
      */
     suspend fun undo(changes: List<Change>): Boolean {
@@ -159,11 +163,17 @@ class Store(
         if (still.isNotEmpty()) edit(still)
         return still.isNotEmpty()
     }
+    private fun takesBackAnAdd(op: Op) = op.type == "item" && op.undoes != null && op.set["deleted"] == JsonPrimitive(true)
+    private fun changedByOthers(id: String) = saved.items.any { it.id == id && it.changedBy != null && it.changedBy != saved.meta.me?.id }
 
     /** Send what is waiting and collect what is new. Adds to [seen] the ids of items other people changed. */
-    suspend fun sync(seen: MutableSet<String> = mutableSetOf()): Set<String> = alone.withLock {
+    suspend fun sync(seen: MutableSet<String> = mutableSetOf(), heard: Heard = Heard()): Set<String> = alone.withLock {
+        var checked = -1L // the last undo of an add that was held against fresh news
         while (true) {
-            val (meta, batch) = copy.withLock { saved.meta to saved.waiting.take(MAX_OPS) }
+            val (meta, next) = copy.withLock { saved.meta to saved.waiting.take(MAX_OPS) }
+            // Send what comes before such an undo, and with the news that brings decide whether it still stands.
+            val undo = next.firstOrNull { it.key > checked && takesBackAnAdd(it.op) }
+            val batch = if (undo == null) next else next.takeWhile { it !== undo }
             if (!meta.signedIn) return@withLock seen
             val reply = try {
                 val now = clock()
@@ -173,13 +183,25 @@ class Store(
                 throw e
             }
             val me = reply.me ?: meta.me
-            copy.withLock {
+            val fits = copy.withLock {
+                // The phone's copy was read afresh meanwhile (it had been damaged): this reply does not fit it. Ask again.
+                if (saved.meta != meta) return@withLock false
                 storage.commit(reply.reset, reply.lists, reply.items, batch.map { it.key }, 
                     meta.copy(epoch = reply.epoch, cursor = reply.cursor, me = me), forgetBases = reply.epoch != meta.epoch)
                 reload()
+                if (undo != null) {
+                    checked = undo.key
+                    if (changedByOthers(undo.op.target)) {
+                        storage.commit(false, emptyList(), emptyList(), listOf(undo.key), saved.meta, forgetBases = false)
+                        reload(); heard.undoLeftOut = true
+                    }
+                }
+                true
             }
+            if (!fits) continue
+            heard.refused += reply.results.count { it.status == "gone" || it.status == "rejected" }
             if (!reply.reset) reply.items.filter { it.changedBy != me?.id }.mapTo(seen) { it.id }
-            if (batch.size < MAX_OPS) return@withLock seen
+            if (undo == null && batch.size < MAX_OPS) return@withLock seen
         }
         @Suppress("UNREACHABLE_CODE") seen
     }
@@ -197,11 +219,19 @@ class Store(
     /** The token can no longer be read (a phone moved or reset its key store): the same as being signed out. */
     suspend fun forgetToken() = alone.withLock { copy.withLock { signedOut() } }
 
-    /** Person ids are random, so the same id means the same person of the same household, whatever the address is now. */
-    suspend fun enter(server: String, token: String, person: Person) = alone.withLock {
+    /**
+     * Person ids are random, so the same id means the same person of the same household, whatever the address is now. The
+     * same name at the same address is the same person too, removed and added again. Returns how many unsent edits of
+     * somebody else this took off the phone.
+     */
+    suspend fun enter(server: String, token: String, person: Person): Int = alone.withLock {
         copy.withLock {
-            storage.wipe(Meta(me = person, server = server, token = token), keepWaiting = saved.meta.me?.id == person.id)
+            val before = saved.meta
+            val keep = before.me?.id == person.id || (before.server == server && before.me?.name.equals(person.name, ignoreCase = true))
+            val lost = if (keep) 0 else saved.waiting.size
+            storage.wipe(Meta(me = person, server = server, token = token), keep)
             reload()
+            lost
         }
     }
 

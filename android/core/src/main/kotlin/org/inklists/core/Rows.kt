@@ -54,6 +54,10 @@ data class Op(
 @Serializable
 data class SyncRequest(val epoch: String, val cursor: Long, val now: Long, val ops: List<Op>)
 
+/** What became of one edit: `applied`, `gone` and so on. */
+@Serializable
+data class Result(val id: String, val status: String)
+
 /** No defaults for what the merge depends on: a reply without them is not a reply, and changes nothing. */
 @Serializable
 data class SyncReply(
@@ -64,6 +68,7 @@ data class SyncReply(
     val lists: List<ListRow>,
     val items: List<ItemRow>,
     val me: Person? = null,
+    val results: List<Result> = emptyList(),
 )
 
 /** What this phone knows about itself. `token` is already encrypted when it gets here. */
