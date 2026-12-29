@@ -120,7 +120,7 @@ try {
 
     switch ($path) {
         case '/api/v1/sync':
-            reply((new Sync($pdo))->sync($me, $in) + ['me' => ['id' => $me['id'], 'name' => $me['name'], 'is_admin' => $me['is_admin']],
+            reply((new Sync($pdo))->sync($me, $in) + ['me' => ['id' => $me['id'], 'name' => $me['name'], 'is_admin' => $me['is_admin'], 'can_invite' => $me['can_invite']],
                 'app' => APP_VERSION]);
         case '/api/v1/logout':
             $auth->revoke($me, $me['device_id']);
@@ -139,11 +139,13 @@ try {
         case '/api/v1/people':
             reply(['ok' => true, 'people' => $auth->people($me)]);
         case '/api/v1/people/add':
-            Auth::requireAdmin($me);
-            reply(['ok' => true, 'person' => $auth->addPerson($text('name'))]);
+            reply(['ok' => true, 'person' => $auth->inviteNew($me, $text('name'))]);
+        case '/api/v1/people/can-invite':
+            $auth->setCanInvite($me, $text('id'), $in['on'] ?? null);
+            reply(['ok' => true]);
         case '/api/v1/people/invite':
             Auth::requireAdmin($me);
-            reply(['ok' => true, 'invite' => $auth->invite($text('id'))]);
+            reply(['ok' => true, 'invite' => $auth->invite($text('id'), $me)]);
         case '/api/v1/people/remove':
             $auth->removePerson($me, $text('id'));
             reply(['ok' => true]);

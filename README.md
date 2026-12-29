@@ -11,6 +11,10 @@ Shared lists for a household, on your own server. Works in the browser on phones
 - One small PHP and SQLite app: no build step, no outside services, no tracking.
 - A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, is in beta: see [`android/`](android/README.md).
 
+**Who can invite.** An admin, which is whoever installed it. An admin can let others invite new people too: Settings, People, Manage,
+Can invite other people. That allows nothing else: only an admin can remove people, make new password links, sign out other people's
+devices, or invite back someone who was removed. Removing someone also stops the invites they sent that nobody has used yet.
+
 **Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it.
 If the maker is removed, an admin who sees the list can change its sharing. Lists only the maker could see are then hidden, and
 come back if they are invited again under the same name, so give a different person a different name. Other people's lists have
@@ -42,12 +46,16 @@ reloads PHP, which can interrupt a page that another PHP site is making at that 
 | To | Run on the server |
 |---|---|
 | Upgrade | `sudo bash inklists/deploy/go-live.sh` from the new package |
-| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` (one release back) |
+| Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` (one release back; not after an upgrade that changed the database) |
 | Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
 | Update its part of the Caddyfile, when an upgrade says so | `sudo bash /srv/inklists/current/deploy/caddy-site.sh update` |
 | Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |
 
 **If an upgrade was cut off** (power, a lost machine), run `go-live.sh` from the same package again. It finds the lists and finishes.
+
+**An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing. From 0.10,
+`sudo bash /srv/inklists/current/deploy/back-to-0.9.sh` goes back to 0.9 and keeps all lists, also what was added since. It only forgets who
+may invite.
 
 **After going back to a release from before lists could be private,** new lists made there are visible to everyone.
 

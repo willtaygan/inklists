@@ -36,7 +36,10 @@ data class ItemRow(
 )
 
 @Serializable
-data class Person(val id: String, val name: String, @SerialName("is_admin") val isAdmin: Boolean = false)
+data class Person(val id: String, val name: String, @SerialName("is_admin") val isAdmin: Boolean = false, @SerialName("can_invite") private val canInvite: Boolean = false) {
+    /** An older server does not send `can_invite`. */
+    val invites get() = isAdmin || canInvite
+}
 
 /** One edit, exactly as it is sent. `set` holds only the fields being changed. */
 @Serializable

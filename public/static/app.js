@@ -567,6 +567,7 @@ const SHARED = { me: ['Just me', 'Nobody else sees this list.', 'Only you can se
 /** Questions and changes about sharing one list go one at a time, or a slow Save that was left behind could land after a later one and win. */
 const sharing = new Map();
 const inTurn = (id, work) => { const mine = (sharing.get(id) ?? Promise.resolve()).then(work); sharing.set(id, mine.catch(() => {})); return mine; };
+const canInvite = me => me.is_admin || me.can_invite;
 /** Who sees a list. Asked and changed on the server, so it needs a connection. */
 async function sharingScreen(id) {
   const here = location.hash, { since } = store.meta, rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
@@ -589,7 +590,7 @@ async function sharingScreen(id) {
   const pick = (type, value, checked, ...words) => h('label', { class: 'pick' }, h('input', { type, name: type === 'radio' ? 'with' : 'person', value, checked }), h('span', {}, ...words));
   const others = now.people.filter(p => p.id !== store.meta.me.id);
   const names = h('div', { class: 'names', role: 'group', 'aria-label': 'People' }, others.map(p => pick('checkbox', p.id, now.shared === 'chosen' && p.sees, p.name)));
-  const invite = store.meta.me.is_admin ? h('button', { class: others.length ? 'link' : 'main', onclick: () => open(`#/settings/${id}`) }, 'Invite someone')
+  const invite = canInvite(store.meta.me) ? h('button', { class: others.length ? 'link' : 'main', onclick: () => open(`#/settings/${id}`) }, 'Invite someone')
     : h('p', { class: 'soft' }, 'Someone missing? Ask the person who runs your family’s InkLists to invite them.');
   const f = form(async () => {
     const data = new FormData(f), choice = data.get('with');
@@ -653,6 +654,7 @@ async function settingsScreen(from) {
   const share = ({ name, joined }, token) => {
     const url = `${location.origin}/#invite=${token}`;
     ask(h('h2', {}, joined ? `New password link for ${name}` : `Invite for ${name}`), h('p', {}, 'Send this link to them only. It works once, for 7 days.'), h('p', {}, h('code', {}, url)),
+      me.is_admin ? null : h('p', {}, 'If you lose it, invite the same name again for a new link. This one then stops working.'),
       joined ? null : h('p', { class: 'soft' }, `${name} will see lists shared with everyone. To share others, open a list and tap the line under its name.`),
       h('div', { class: 'bar' }, h('button', { class: 'main', onclick: async e => {
         if (navigator.share) return navigator.share({ url }).catch(() => {});
@@ -669,9 +671,9 @@ async function settingsScreen(from) {
     });
     if (!devices || location.hash !== here) return;
     drawn = true;
-    rest.replaceChildren(...(people ? [h('h2', {}, 'People'), h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
+    rest.replaceChildren(...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
-    addRow('Name of someone to invite', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)] : []),
+    addRow('Name of someone to invite', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)].filter(Boolean) : []),
     h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,
       h('br'), h('small', { class: 'soft' }, d.this_device ? 'This device' : `Last used ${new Date(d.last_seen_at).toLocaleDateString()}`)),
     d.this_device ? null : h('button', { class: 'link', 'aria-label': `Sign out ${d.person}’s ${d.label}`, onclick: act(async () => {
@@ -682,8 +684,12 @@ async function settingsScreen(from) {
   const person = p => menu(p.name,
     [p.joined ? 'New password link' : 'New invite link', p.joined ? 'If they forgot it. Using the link signs out their other devices.' : 'The link you sent before stops working.',
       act(async () => share(p, (await api('people/invite', { id: p.id })).invite))],
+    ...(p.is_admin ? [] : [[`Can invite other people: ${p.can_invite ? 'Yes' : 'No'}`, p.can_invite ? 'Tap to stop this.' : 'Tap to allow it. They can only add new people, not remove anyone.', act(async () => {
+      await api('people/can-invite', { id: p.id, on: !p.can_invite });
+      say(p.can_invite ? `${p.name} can no longer invite people.` : `${p.name} can now invite other people, in Settings.`); draw();
+    })]]),
     ['Remove from InkLists', 'Signs them out everywhere. Lists they shared stay.', () => {
-      if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
+      if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.${p.can_invite ? ' Invites they sent that nobody used yet stop working.' : ''}`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
     }, 'danger']);
   await draw();
   out.hidden = false;

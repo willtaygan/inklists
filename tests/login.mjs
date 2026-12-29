@@ -1,7 +1,7 @@
 // Logins, invites, devices, the people page, and copies/restores.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { startServer, admin, call, check, finish, inviteOf, id, runPhp } from './lib.mjs';
+import { startServer, admin, call, check, finish, inviteOf, id, runPhp, root } from './lib.mjs';
 
 const s = await startServer();
 try {
@@ -44,6 +44,54 @@ try {
   const R = (await call(s, 'invite/accept', { invite: kid.person.invite, password: 'robin-password', kind: 'app', device: 'R1' })).token;
   for (const [p, b] of [['people', {}], ['people/add', { name: 'Eve' }], ['people/invite', { id: kid.person.id }], ['people/remove', { id: kid.person.id }]])
     check(`${p} is for the admin only`, (await call(s, p, b, R)).status === 403);
+
+  // The admin lets Robin invite new people, and nothing more.
+  const allow = (who, on, token = W) => call(s, 'people/can-invite', { id: who, on }, token);
+  const alexId = app.person.id, canInvite = async token => (await call(s, 'sync', {}, token)).me.can_invite;
+  check('nobody but an admin can invite until an admin says so', await canInvite(W) === true && await canInvite(R) === false && kid.person.can_invite === undefined);
+  check('nobody can let themselves invite', (await allow(kid.person.id, true, R)).status === 403 && await canInvite(R) === false);
+  check('on or off has to be said', (await allow(kid.person.id, 'yes')).status === 422 && (await allow('p_nobody', true)).status === 404);
+  check('the admin allows it', (await allow(kid.person.id, true)).ok && await canInvite(R) === true && (await call(s, 'people', {}, W)).people.find(p => p.name === 'Robin').can_invite === true);
+  const eve = await call(s, 'people/add', { name: 'Eve', admin: true, is_admin: true, can_invite: true }, R);
+  check('then Robin can invite someone new', eve.ok && eve.person.invite.length === 48);
+  const E = await call(s, 'invite/accept', { invite: eve.person.invite, password: 'eve-password', kind: 'app', device: 'E1' });
+  check('who is no admin and cannot invite', E.person.is_admin === false && E.person.can_invite === false && (await call(s, 'people/add', { name: 'Fay' }, E.token)).status === 403);
+  check('Robin cannot use a name that is taken', (await call(s, 'people/add', { name: 'eve' }, R)).error === 'name_taken');
+  for (const [p, b] of [['people', {}], ['people/invite', { id: eve.person.id }], ['people/invite', { id: alexId }], ['people/remove', { id: eve.person.id }], ['people/can-invite', { id: eve.person.id, on: true }]])
+    check(`${p} stays for the admin only`, (await call(s, p, b, R)).error === 'admin_only');
+  check('and Robin sees and signs out only their own devices', (await call(s, 'devices', {}, R)).devices.every(d => d.person === 'Robin')
+    && (await call(s, 'devices/sign-out', { id: (await call(s, 'devices', {}, W)).devices.find(d => d.person === 'Eve').id }, R)).status === 404);
+  // A lost link: whoever made it can get a new one until that person has joined, and nobody else can.
+  const add = (name, token) => call(s, 'people/add', { name }, token), works = async invite => (await call(s, 'invite/check', { invite })).ok === true;
+  const hal = await add('Hal', R), hal2 = await add('hal', R);
+  check('Robin gets a new link for someone they invited, and the earlier one stops', hal2.ok && hal2.person.id === hal.person.id && hal2.person.name === 'Hal' && !await works(hal.person.invite) && await works(hal2.person.invite), hal2);
+  const ivy = await add('Ivy', W);
+  check('but not for someone the admin invited', (await add('Ivy', R)).error === 'name_taken' && await works(ivy.person.invite));
+  const hal3 = await call(s, 'people/invite', { id: hal.person.id }, W);
+  check('nor once the admin made the link', (await add('Hal', R)).error === 'name_taken' && await works(hal3.invite));
+  check('nor for someone who has joined', (await add('Eve', R)).error === 'name_taken');
+  // The same questions are asked again in the moment the link is made: someone may have joined, or been removed, since the first time.
+  const late = (who, by) => runPhp(`try { (new InkLists\\Auth(InkLists\\Db::open(getenv('DB'))))->invite(getenv('WHO'), ['id' => getenv('BY'), 'is_admin' => false, 'can_invite' => true]); echo 'made'; } catch (InkLists\\HttpError $e) { echo $e->error; }`, { DB: s.db, WHO: who, BY: by });
+  const lou = await add('Lou', R); check('a link can be made until someone joins', late(lou.person.id, kid.person.id) === 'made');
+  await call(s, 'invite/accept', { invite: (await add('Lou', R)).person.invite, password: 'lou-password', kind: 'app', device: 'L1' });
+  check('not once they joined a moment ago', late(lou.person.id, kid.person.id) === 'name_taken');
+  await call(s, 'people/remove', { id: lou.person.id }, W);
+  check('nor by someone who was removed a moment ago', late(hal.person.id, lou.person.id) === 'admin_only');
+  const jo = await add('Jo', W); await allow(jo.person.id, true);
+  const J = (await call(s, 'invite/accept', { invite: jo.person.invite, password: 'jo-password', kind: 'app', device: 'J1' })).token;
+  const spare = await add('Spare', J), joined = await add('Kim', J), K = (await call(s, 'invite/accept', { invite: joined.person.invite, password: 'kim-password', kind: 'app', device: 'K1' })).token;
+  await call(s, 'people/remove', { id: jo.person.id }, W);
+  check('removing someone stops the links they made that nobody used', !await works(spare.person.invite) && await works(ivy.person.invite) && (await call(s, 'sync', {}, K)).ok, spare);
+  for (const p of [hal, ivy, spare, joined]) await call(s, 'people/remove', { id: p.person.id }, W);
+
+  await allow(eve.person.id, true); await call(s, 'people/remove', { id: eve.person.id }, W);
+  const turnedAway = await call(s, 'people/add', { name: ' EVE ' }, R);
+  check('someone who was removed is not brought back by Robin', turnedAway.status === 409 && turnedAway.error === 'was_removed' && !(await call(s, 'people', {}, W)).people.some(p => p.name.toLowerCase() === 'eve'), turnedAway);
+  const eve2 = await call(s, 'people/add', { name: 'Eve' }, W);
+  check('but by the admin, and then without the permission', eve2.person.id === eve.person.id && (await call(s, 'people', {}, W)).people.find(p => p.name === 'Eve').can_invite === false);
+  await call(s, 'people/remove', { id: eve.person.id }, W);
+  check('the admin takes it back: it ends at once', (await allow(kid.person.id, false)).ok && await canInvite(R) === false && (await call(s, 'people/add', { name: 'Gus' }, R)).status === 403);
+
   const adminDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.label === 'E-ink');
   check('others see only their own devices', (await call(s, 'devices', {}, R)).devices.every(d => d.person === 'Robin'));
   check('and cannot sign out yours', (await call(s, 'devices/sign-out', { id: adminDevice.id }, R)).status === 404);
@@ -111,7 +159,15 @@ try {
   const opened = runPhp(`$f = getenv('INKLISTS_DB'); try { (fn() => self::connect($f))->bindTo(null, InkLists\\Db::class)(); } catch (PDOException) { echo 'refused '; } echo json_encode(file_exists($f));`, { INKLISTS_DB: `${s.dir}/not-there.sqlite` });
   check('opening lists that were just moved away does not start empty ones', opened === 'refused false', opened);
   admin(s.db, 'add-person', 'Mary  Ann'); check('a name typed the way it is shown is found', admin(s.db, 'invite', 'Mary  Ann').includes('#invite='));
-  check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":1,"to":1}');
+  check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":2,"to":2}');
+
+  // Lists from release 0.9, which had only the first migration.
+  const old = `${s.dir}/old.sqlite`;
+  runPhp(`$p = new PDO('sqlite:' . getenv('DB')); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $sql = str_replace("\r\n", "\n", file_get_contents(getenv('SQL')));
+    $p->exec('CREATE TABLE schema_meta (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL) STRICT'); $p->exec($sql);
+    $p->exec("INSERT INTO schema_meta VALUES (1, '" . hash('sha256', $sql) . "'); INSERT INTO people VALUES ('p_a', 'Ann', 'ann', NULL, 1, 1, 1), ('p_b', 'Ben', 'ben', NULL, 0, 1, 2); PRAGMA user_version = 1");`, { DB: old, SQL: `${root}/migrations/001_core.sql` });
+  check('lists from before are upgraded', admin(old, 'migrate') === '{"from":1,"to":2}');
+  check('with everyone kept, and nobody allowed to invite yet', runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), 'SELECT name, is_admin, can_invite FROM people ORDER BY id'));`, { DB: old }) === '[{"name":"Ann","is_admin":1,"can_invite":0},{"name":"Ben","is_admin":0,"can_invite":0}]');
   await call(s, 'logout', {}, W);
   check('signing out works', (await call(s, 'sync', {}, W)).status === 401);
   // Phones type a curly apostrophe, computers a straight one. The second name is stored the way older releases did.
