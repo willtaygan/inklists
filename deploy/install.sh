@@ -31,11 +31,12 @@ if [[ ! -d $rel ]]; then
     mv -T "$rel.part" "$rel"
 fi
 old=$(readlink $srv/current 2>/dev/null || true)
-at() { local db=$1; shift; INKLISTS_CODE=$rel INKLISTS_DB=$db bash "$rel/deploy/inklists-admin" "$@"; }
+at() { local file=$1; shift; INKLISTS_CODE=$rel INKLISTS_DB=$file bash "$rel/deploy/inklists-admin" "$@"; }
 opens() { [[ $(INKLISTS_CODE=$1 INKLISTS_DB=$2 bash "$rel/deploy/inklists-admin" version 2>/dev/null) == current ]]; }
 move() { local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" || return 1; done; }
 drop() { rm -f -- "$1" "$1-wal" "$1-shm" "$1.part" "$1.part-journal"; }
 stopped=$var/data/stopped.sqlite; next=$var/data/next.sqlite; trial=$var/data/trial.sqlite
+readonly srv rel var db pool unit stopped next trial    # undo depends on these: nothing may stand in for them
 stamp=${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
 # An upgrade that was cut off (power, kill -9) may have left the lists set aside. If the release in use can open
 # the live file, that upgrade had finished; otherwise nobody could save anything to it, and the lists go back.
@@ -43,6 +44,7 @@ if [[ -e $stopped ]]; then
     if [[ -n $old && -e $db ]] && opens "$old" $db; then move $stopped "$var/private/left-$stamp.sqlite"
     else [[ ! -e $db ]] || move $db "$var/private/unfinished-$stamp.sqlite"; move $stopped $db; fi
 fi
+[[ -e $db || -z $old ]] || fail "InkLists is installed but its lists ($db) are missing. Restore a copy first; see README.md. Nothing was changed."
 before=$var/private/before-$stamp.sqlite; upgrade=0
 if [[ -e $db ]]; then
     # Try this release on a copy first, so a release that cannot open the database never goes live.
@@ -60,8 +62,8 @@ undo() {
     [[ $BASHPID == "$$" ]] || exit 1
     set +e; trap - ERR; trap '' HUP INT TERM PIPE
     # With no $db yet, a $db-wal beside it still belongs to the lists set aside and holds the newest edits.
-    if [[ -e $stopped ]]; then [[ ! -e $db ]] || drop $db; move $stopped $db; fi
     drop $next
+    if [[ -e $stopped ]]; then [[ ! -e $db ]] || drop $db; move $stopped $db; fi
     if [[ -n $pool_was ]]; then cp -p "$pool_was" $pool; else rm -f $pool; fi
     php-fpm8.3 -t 2>/dev/null && systemctl reload php8.3-fpm
     fail 'that did not work; the previous state is back.'

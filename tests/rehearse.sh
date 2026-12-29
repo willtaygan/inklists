@@ -9,7 +9,7 @@ has() { wsl.exe -l -q | tr -d '\0\r' | grep -qx $vm; }
 bash deploy/pack.sh
 if has; then wsl.exe --unregister $vm >/dev/null; fi
 wsl.exe --import $vm "$win/build/rehearsal/disk" "$win/build/rehearsal/ubuntu.tar.gz" --version 2 >/dev/null
-run() { wsl.exe -d $vm -u root -- bash "$here/tests/$@" 2>&1 | tr -d '\0' | grep -v 'systemd user session'; }
+run() { wsl.exe -d $vm -u root -- bash "$here/tests/$@" 2>&1 | tr -d '\0' | grep --line-buffered -v 'systemd user session'; }
 run rehearsal-setup.sh "$here/build/rehearsal" "$here/tests/rehearsal.Caddyfile"
 wsl.exe --terminate $vm >/dev/null
 run rehearsal.sh "$here/build/inklists-package.tar.gz"

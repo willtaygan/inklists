@@ -101,7 +101,8 @@ upg live 'CREATE TABLE live (x INTEGER CHECK (x = 0)) STRICT; INSERT INTO live S
 no 'a database upgrade that fails only on the real lists' 'previous state is back' bash "$w/live/deploy/install.sh"
 upg slow "CREATE TABLE slow (x INTEGER) STRICT; INSERT INTO slow WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x < 4000000) SELECT count(*) FROM n;" 2; cp_mig slow
 D=/var/lib/inklists/data
-cut_off() { bash "$w/slow/deploy/install.sh" >/tmp/o 2>&1 & local p=$!; until [[ -e $D/stopped.sqlite ]]; do sleep .01; done; sleep "$2"; kill -"$1" $p; wait $p; true; }
+cut_off() { bash "$w/slow/deploy/install.sh" >/tmp/o 2>&1 & local p=$!; until [[ -e $D/stopped.sqlite ]] || ! kill -0 $p 2>/dev/null; do sleep .01; done; sleep "$2"; kill -"$1" $p; wait $p; true; }
+mid=$(count); ok '…neither loses the lists' $(( mid >= start )) "$mid"
 cut_off HUP 0; ok 'a dropped connection during the upgrade is undone' $([[ ! -e $D/stopped.sqlite && -e $D/lists.sqlite ]] && echo 1 || echo 0) "$(tail -3 /tmp/o)"
 cut_off TERM .4; ok 'so is being stopped later on' $([[ ! -e $D/stopped.sqlite && -e $D/lists.sqlite ]] && echo 1 || echo 0) "$(tail -3 /tmp/o)"
 cut_off KILL 0; sleep 2; ok 'after a power cut the lists are set aside' $([[ -e $D/stopped.sqlite ]] && echo 1 || echo 0) "$(ls $D)"
@@ -112,6 +113,7 @@ ok '…and plenty were saved meanwhile' $(( $(count) > start + 20 )) "$(count)"
 same 'nobody was signed out' "$(post sync '{}' "$T" | field "['ok']")" True
 c=$(h $cf); bash /srv/inklists/current/deploy/caddy-site.sh remove >/tmp/o 2>&1 & p=$!; while [[ $(h $cf) == "$c" ]] && kill -0 $p 2>/dev/null; do :; done; kill -HUP $p; wait $p
 same 'a dropped connection during the website step is undone' "$? $(h $cf) $(curl -s -o /dev/null -w '%{http_code}' $site/)" "1 $c 200"
+mv $D/lists.sqlite $D/away; no 'an upgrade never starts empty lists over missing ones' 'are missing' bash "$go"; mv $D/away $D/lists.sqlite
 systemctl start inklists-nightly; N=$(count); echo "$N" > /root/count; echo "$go" > /root/go
 
 # Family-size load: 8 open phones, each checking every 3 seconds, for 15 seconds.
