@@ -13,6 +13,7 @@ You need JDK 17 (`JAVA_HOME`), the Android SDK with platform 35 (`ANDROID_HOME`)
 | | |
 |---|---|
 | Build a test app | `(cd android && ./gradlew :app:assembleDebug)`, then `android/app/build/outputs/apk/debug/app-debug.apk` |
+| Build a release | `(cd android && ./gradlew :app:assembleRelease)`, then `node android/sign.mjs KEYSTORE`; the signed app lands in `build/` |
 | Test syncing, on this computer | `node android/test.mjs` |
 | Test the whole app | `node android/test.mjs phone`, with an Android 12 emulator running (480 x 800, density 240) |
 
@@ -41,4 +42,3 @@ Nobody has tried InkLists itself on a real Kompakt yet: it is tested on an Andro
 - It is always black on white, also when the phone is set to dark.
 - Nothing is sent while the app is closed. Unsent changes are kept and go the next time it is opened with a signal.
 - Inviting people and signing out other devices are done in the web app.
-- There is no release key yet, so only test builds.
