@@ -37,9 +37,9 @@ try {
   const R = (await call(s, 'invite/accept', { invite: kid.person.invite, password: 'robin-password', kind: 'app', device: 'R1' })).token;
   for (const [p, b] of [['people', {}], ['people/add', { name: 'Eve' }], ['people/invite', { id: kid.person.id }], ['people/remove', { id: kid.person.id }]])
     check(`${p} is for the admin only`, (await call(s, p, b, R)).status === 403);
-  const willDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.label === 'E-ink');
+  const adminDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.label === 'E-ink');
   check('others see only their own devices', (await call(s, 'devices', {}, R)).devices.every(d => d.person === 'Robin'));
-  check('and cannot sign out yours', (await call(s, 'devices/sign-out', { id: willDevice.id }, R)).status === 404);
+  check('and cannot sign out yours', (await call(s, 'devices/sign-out', { id: adminDevice.id }, R)).status === 404);
 
   const robinDevice = (await call(s, 'devices', {}, W)).devices.find(d => d.person === 'Robin');
   await call(s, 'devices/sign-out', { id: robinDevice.id }, W);
@@ -59,6 +59,7 @@ try {
   check('and that does not lock Robin out elsewhere', tries('Robin', "['198.51.100.2']", 'robin-new-pass')[1] === 1);
   check('one home connection counts as one address', tries('nobody', "array_map(fn($i) => sprintf('2001:db8:1:1::%x', $i), range(1, 40))")[0] === 30);
   check('its neighbour is not counted', tries('nobody', "['2001:db8:1:2::1']")[0] === 1);
+  check('IPv4 addresses written the IPv6 way are counted one by one', tries('nobody', "array_map(fn($i) => '::ffff:192.0.2.' . $i, range(1, 40))")[0] === 40);
   check('an address in an odd form is no crash', tries('nobody', "['', 'fe80::1%eth0']")[0] === 2);
   check('a name gets 100 tries from everywhere together', tries('Robin', "array_map(fn($i) => '203.0.113.' . $i, range(1, 120))")[0] === 100);
   const slow = name => Number(runPhp(`$a = new InkLists\\Auth(InkLists\\Db::open(getenv('INKLISTS_DB'))); $t = hrtime(true);
@@ -92,6 +93,9 @@ try {
   admin(db3, 'restore', `${priv}/now.sqlite`);
   const left = JSON.parse(runPhp(`$p = InkLists\\Db::open(getenv('INKLISTS_DB')); echo json_encode([InkLists\\Db::row($p, 'SELECT count(*) n FROM devices')['n'], InkLists\\Db::row($p, 'SELECT count(*) n FROM invites')['n'], InkLists\\Db::row($p, 'SELECT count(password_hash) n FROM people')['n']]);`, { INKLISTS_DB: db3 }));
   check('restoring a full copy signs out every phone but keeps passwords', left.join() === '0,0,2', left);
+  const opened = runPhp(`$f = getenv('INKLISTS_DB'); try { (fn() => self::connect($f))->bindTo(null, InkLists\\Db::class)(); } catch (PDOException) { echo 'refused '; } echo json_encode(file_exists($f));`, { INKLISTS_DB: `${s.dir}/not-there.sqlite` });
+  check('opening lists that were just moved away does not start empty ones', opened === 'refused false', opened);
+  admin(s.db, 'add-person', 'Mary  Ann'); check('a name typed the way it is shown is found', admin(s.db, 'invite', 'Mary  Ann').includes('#invite='));
   check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":1,"to":1}');
   await call(s, 'logout', {}, W);
   check('signing out works', (await call(s, 'sync', {}, W)).status === 401);

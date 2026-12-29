@@ -29,7 +29,11 @@ new=$(mktemp /etc/caddy/.inklists-new.XXXXXX); back=; err=; swapped=0
 cleanup() {
     local code=$?
     set +e; trap '' HUP INT TERM PIPE
-    if (( swapped )); then
+    if (( swapped )) && ! cmp -s -- $live "$back"; then
+        if ! sha256sum --status -c <<<"$ours_sum  $live"; then
+            rm -f -- "$new" "$back" "$err"
+            echo "caddy-site: this did not finish, and someone else changed the Caddyfile meanwhile, so it was left as they made it. The one from before is $copy. Check your sites now." >&2; exit 1
+        fi
         echo 'Putting the previous Caddyfile back.' >&2
         if mv -T -- "$back" $live && systemctl reload caddy; then
             sleep 1
@@ -44,8 +48,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 err=$(mktemp)
+back=$(mktemp /etc/caddy/.inklists-back.XXXXXX)
+cp -p -- $live "$back"
+cmp -s -- $live "$back"
 
-python3 -I - "$op" $live caddy-block.txt "$new" "$host" <<'PY'
+python3 -I - "$op" "$back" caddy-block.txt "$new" "$host" <<'PY'
 import sys
 op, live, block_file, out, host = sys.argv[1:]
 def read(p):
@@ -54,8 +61,11 @@ def read(p):
 text, block = read(live), read(block_file).replace('SITE_HOST', host)
 first, last = '# >>> inklists', '# <<< inklists'
 if op == 'add':
-    if first in text or f'\n{host} {{' in '\n' + text:
+    if first in text:
         sys.exit('caddy-site: the block is already there; nothing to do.')
+    if f'\n{host} {{' in '\n' + text:
+        sys.exit(f'caddy-site: the Caddyfile already has a site for {host}, without the InkLists marker lines; nothing changed.\n'
+                 f'If that is the InkLists block, put "{first}" on a line above it and "{last}" on a line below it.')
     if not text.endswith('\n'):
         sys.exit('caddy-site: the Caddyfile does not end with a newline; nothing changed.')
     result = text + '\n' + block
@@ -63,7 +73,8 @@ else:
     if text.count(first) != 1 or text.count(last) != 1:
         sys.exit('caddy-site: the marked block is not there exactly once; nothing changed.')
     i, j = text.index(first), text.index(last) + len(last) + 1
-    result = text[:i].removesuffix('\n') + text[j:]
+    above = text[:i]   # with the empty line that "add" put there; a block pasted by hand may have none
+    result = (above[:-1] if above == '\n' or above.endswith('\n\n') else above) + text[j:]
 with open(out, 'w', encoding='utf-8', newline='') as f:
     f.write(result)
 PY
@@ -82,8 +93,16 @@ chmod --reference=$live "$new"
 adapt() { runuser -u caddy -- env HOME=/var/lib/caddy caddy adapt --config "$1" --adapter caddyfile "${@:2}" 2>"$err"; }
 adapt "$new" --validate >/dev/null || { cat "$err" >&2; by_hand 'Caddy rejected the new file; nothing changed.'; }
 
+# The reload would also bring in edits that someone made to the file but did not load yet. Those are theirs to load.
+was=$(adapt "$back") || { cat "$err" >&2; fail 'Caddy cannot read the present file; nothing changed.'; }
+admin=$(python3 -I -c 'import json, sys; print((json.load(sys.stdin) or {}).get("admin", {}).get("listen", "localhost:2019"))' <<<"$was")
+if ! running=$(curl -sf --max-time 10 "http://$admin/config/"); then echo 'Note: could not ask Caddy whether it already runs the present Caddyfile.'
+elif ! python3 -I -c 'import json, sys; a, b = map(json.loads, sys.stdin.read().split("\0")); sys.exit(a != b)' < <(printf '%s\0%s' "$was" "$running"); then
+    fail 'the Caddyfile has changes that Caddy is not running yet. Reload Caddy, check your sites, then try again. Nothing changed.'
+fi
+
 # Every site Caddy serves now, as "scheme name", or "- name" for what cannot be asked from here.
-listed=$(adapt $live | python3 -I -c '
+listed=$(python3 -I -c '
 import json, sys
 seen = {}
 for server in ((json.load(sys.stdin) or {}).get("apps", {}).get("http", {}).get("servers", {}) or {}).values():
@@ -93,38 +112,36 @@ for server in ((json.load(sys.stdin) or {}).get("apps", {}).get("http", {}).get(
             plain = host.replace("-", "").replace(".", "").isalnum() and host.isascii()
             for scheme, address in zip(schemes, server.get("listen", [])):
                 seen[f"{scheme} {host}" if scheme and plain else f"- {host} on {address}"] = 1
-print("\n".join(seen))') || { cat "$err" >&2; fail 'could not list the existing sites; nothing changed.'; }
+print("\n".join(seen))' <<<"$was" 2>"$err") || { cat "$err" >&2; fail 'could not list the existing sites; nothing changed.'; }
 sites=(); skipped=()
-answer() { curl -s -o /dev/null --max-time 10 -w '%{http_code}' --resolve "$2:443:127.0.0.1" --resolve "$2:80:127.0.0.1" "$1://$2/" || true; }
+# Any certificate will do here (it may be a private one), but it is part of the answer. Our own address needs a trusted one.
+answer() { curl -s ${3:--k} -o /dev/null --max-time 10 -w '%{http_code} %{ssl_verify_result}' --resolve "$2:443:127.0.0.1" --resolve "$2:80:127.0.0.1" "$1://$2/" || true; }
 while read -r scheme name; do
     [[ -n $scheme && $name != "$host" ]] || continue
     if [[ $scheme == - ]]; then skipped+=("$name")
-    elif [[ $(answer "$scheme" "$name") == 000 ]]; then skipped+=("$name (it did not answer before either)")
+    elif [[ $(answer "$scheme" "$name") == 000* ]]; then skipped+=("$name (it did not answer before either)")
     else sites+=("$scheme $name"); fi
 done <<<"$listed"
 answers() { local s; for s in "${sites[@]}"; do printf '%s %s\n' "$s" "$(answer ${s% *} ${s#* })"; done; }
 before=$(answers)
 install -d -m 0700 $copies
 copy=$copies/Caddyfile.$(date -u +%Y%m%dT%H%M%SZ).before-$op
-cp -p -- $live "$copy"
-back=$(mktemp /etc/caddy/.inklists-back.XXXXXX)
-cp -p -- $live "$back"
-cmp -s -- $live "$back"
+cp -p -- "$back" "$copy"
+ours_sum=$(sha256sum < "$new"); ours_sum=${ours_sum%% *}
 
 ok() {  # the certificate for a new site can take a minute
     local after code end=$((SECONDS + ${CADDY_SITE_WAIT:-90}))
     while :; do
         after=$(answers)
-        code=$(answer https "$host")
-        if [[ $after == "$before" ]]; then
-            if [[ $op == add && $code == 200 ]] || [[ $op == remove && $code == 000 ]]; then return 0; fi
-        fi
+        code=$(answer https "$host" --no-insecure)
+        [[ $after != "$before" ]] || [[ $op == add && $code != 200* ]] || return 0
         (( SECONDS < end )) || break
         sleep 2
     done
     printf 'before:\n%s\nafter:\n%s\n%s: %s\n' "$before" "$after" "$host" "$code" >&2
     return 1
 }
+cmp -s -- $live "$back" || fail 'someone else changed the Caddyfile meanwhile; nothing changed. Try again.'
 swapped=1
 mv -T -- "$new" $live
 systemctl reload caddy

@@ -26,7 +26,7 @@ You need a server with Ubuntu 24.04, PHP 8.3 (`php8.3-fpm php8.3-sqlite3 php8.3-
 
 It prints your invite link. Invite everyone else from Settings. The installer adds one marked block to the Caddyfile, checks that
 your other sites answer as before, and puts the old file back if they do not. It lists any site it could not check. If your Caddyfile
-is a link, or uses values from the environment, it changes nothing and shows you the block to add yourself.
+is a link, or uses values from the environment, it leaves that file alone and shows you the block to add yourself.
 
 **On an iPhone:** open the link in Safari, choose a password, then Share, Add to Home Screen. Sign in once more there.
 
@@ -38,6 +38,8 @@ is a link, or uses values from the environment, it changes nothing and shows you
 | Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` |
 | Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
 | Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |
+
+**If an upgrade was cut off** (power, a lost machine), run `go-live.sh` from the same package again. It finds the lists and finishes.
 
 **Copies.** Each night the server keeps a full copy in `/var/lib/inklists/private` (14 nights) and one without passwords in
 `/var/lib/inklists/offsite`. Collect that second one somewhere else: give `go-live.sh` a login name as a third answer, and that

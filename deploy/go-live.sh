@@ -28,4 +28,6 @@ if [[ $(inklists-admin people) == '[]' ]]; then
     [[ $# -ge 2 ]] || fail 'nobody can sign in yet. Run:  sudo inklists-admin add-person NAME --admin'
     echo; echo 'Your invite link. It works once, for 7 days:'
     inklists-admin add-person "$2" --admin
+elif [[ $(inklists-admin people) != *'"joined":1'* ]]; then
+    echo 'Nobody has signed in yet. For a new invite link:  sudo inklists-admin invite NAME'
 fi

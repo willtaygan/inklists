@@ -45,7 +45,7 @@ cp -p "$w/cf" $cf
 out=$(bash "$go" "${answers[@]}" 2>&1); inv=${out##*#invite=}
 printf '127.0.0.1 localhost\n%s lists.home.test\n' "$(ip -o -4 addr show eth0 | awk '{sub("/.*","",$4);print $4}')" > /etc/hosts
 ok 'an address behind a router gets a note, not a refusal' $([[ $out == *'normal behind a router'* ]] && echo 1 || echo 0) "$out"
-ok 'sites written in every usual way are checked' $([[ $out == *'The 5 existing sites'* ]] && echo 1 || echo 0) "$out"
+ok 'sites written in every usual way are checked' $([[ $out == *'The 6 existing sites'* ]] && echo 1 || echo 0) "$out"
 ok 'and one it cannot check is named' $([[ $out == *'odd.home.test on :8443'* ]] && echo 1 || echo 0) "$out"
 ok 'go-live works in one command and prints an invite' $([[ $out == *'answer exactly as before'* && ${#inv} == 48 ]] && echo 1 || echo 0) "$out"
 same 'Caddy was reloaded, not restarted' "$(systemctl show -p MainPID --value caddy)" "$caddy_pid"
@@ -59,6 +59,18 @@ T=$(post login '{"name":"Alex","password":"rehearsal-pass","kind":"app","device"
 post sync "{\"now\":$(now),\"ops\":[{\"id\":\"op-list-0000\",\"type\":\"list\",\"target\":\"list-0000\",\"create\":true,\"set\":{\"name\":\"L\"},\"made_at\":$(now),\"base\":0},$(item milk)]}" "$T" >/dev/null
 same 'an item is saved' "$(count)" 1
 
+# A stranger who sends six big requests very slowly must not keep everyone else out.
+same 'slow senders do not stop the app' "$(python3 - <<'PY'
+import socket, ssl, subprocess, time
+held = []
+for _ in range(6):
+    s = ssl._create_unverified_context().wrap_socket(socket.create_connection(('lists.home.test', 443)), server_hostname='lists.home.test')
+    s.sendall(b'POST /api/v1/login HTTP/1.1\r\nHost: lists.home.test\r\nContent-Type: application/json\r\nContent-Length: 900000\r\n\r\n{' + b' ' * 300000); held.append(s)
+time.sleep(1)
+print(subprocess.run(['curl', '-sk', '-o', '/dev/null', '--max-time', '8', '-w', '%{http_code}', 'https://lists.home.test/'], capture_output=True, text=True).stdout)
+PY
+)" 200
+
 # 40 phones saving at the same moment, on real parallel PHP processes.
 for i in $(seq 40); do (post sync "{\"now\":$(now),\"ops\":[$(item n$i)]}" "$T" | grep -c '"applied"' > "$w/r$i") & done; wait
 same '40 edits at the same moment are all saved' "$(count) $(cat "$w"/r[0-9]* | awk '{s+=$1}END{print s}')" '41 40'
@@ -70,6 +82,7 @@ t 'but can collect the off-server copy' runuser -u keeper -- cat /var/lib/inklis
 no 'the app cannot change its own code' 'Permission denied' runuser -u inklists -- touch /srv/inklists/current/src/x
 t 'the nightly job runs' systemctl start inklists-nightly
 same '…and its copy holds the items' "$(field "['counts']['items']" < /var/lib/inklists/offsite/inklists-offsite.json)" 41
+same '…and the collecting login never sees one with passwords in it' "$(stat -c %a /var/lib/inklists/offsite/inklists-offsite.sqlite) $(ls /var/lib/inklists/offsite | wc -l) $(stat -c %a /var/lib/inklists/private/inklists-*.sqlite)" '640 2 600'
 t 'the nightly timer is on' systemctl is-active inklists-nightly.timer
 t 'the log rotation file is valid' logrotate -d /etc/logrotate.d/inklists
 no 'different answers are refused' 'different answers' bash "$go" other.home.test Alex
@@ -106,7 +119,18 @@ mid=$(count); ok '…neither loses the lists' $(( mid >= start )) "$mid"
 cut_off HUP 0; ok 'a dropped connection during the upgrade is undone' $([[ ! -e $D/stopped.sqlite && -e $D/lists.sqlite ]] && echo 1 || echo 0) "$(tail -3 /tmp/o)"
 cut_off TERM .4; ok 'so is being stopped later on' $([[ ! -e $D/stopped.sqlite && -e $D/lists.sqlite ]] && echo 1 || echo 0) "$(tail -3 /tmp/o)"
 cut_off KILL 0; sleep 2; ok 'after a power cut the lists are set aside' $([[ -e $D/stopped.sqlite ]] && echo 1 || echo 0) "$(ls $D)"
+ok '…with a folder in their place' $([[ -d $D/lists.sqlite ]] && echo 1 || echo 0) "$(ls -l $D)"
+no '…so an older installer cannot start empty lists there' 'unable to open' env INKLISTS_CODE="$one" inklists-admin migrate
+# A power cut can also leave the release just copied with empty files, which all "work" without doing anything.
+find /srv/inklists/releases/222222222222 -type f -exec truncate -s 0 {} +
 t '…and installing again finds them and finishes' bash "$w/slow/deploy/install.sh"
+same '…with the whole release' "$(diff -rq "$w/slow/src" /srv/inklists/current/src && basename "$(readlink /srv/inklists/current)")" 222222222222
+# An older installer that was cut off can leave a release in use that opens the upgraded lists before the last check: what phones save then stays.
+unpack nxt; cp "$w/slow/migrations/"00[23]* "$w/nxt/migrations/"; echo 'CREATE TABLE nxt (x INTEGER) STRICT;' > "$w/nxt/migrations/004_nxt.sql"; seal nxt "$(fake 3)"
+cp -r "$w/nxt" "$w/bad"; sed -i 's/<title>InkLists/<title>Other/' "$w/bad/public/static/app.html"; seal bad "$(fake 4)"
+install -d /srv/inklists/releases/333333333333; cp -r "$w/nxt/"{bin,deploy,migrations,public,src,COMMIT} /srv/inklists/releases/333333333333/; chmod -R u=rwX,go=rX /srv/inklists/releases/333333333333
+ln -sfnT /srv/inklists/releases/333333333333 /srv/inklists/current
+no 'an undo keeps lists that phones were already using' 'also keeping the other copy' bash "$w/bad/deploy/install.sh"
 touch "$w/stop"; wait
 ids() { post sync '{}' "$T" | python3 -c "import json,sys; print(*(i['id'] for i in json.load(sys.stdin)['items']), sep='\n')" | grep '^item-w' | sort; }
 ids > "$w/there"; sort -o "$w/told" "$w/told"; told=$(wc -l < "$w/told"); gone=$(comm -23 "$w/told" "$w/there")
@@ -128,8 +152,23 @@ for room in 0 1; do
     no "a full disk stops the website step ($room)" 'No space left' bash /srv/inklists/current/deploy/caddy-site.sh remove; same '…with the Caddy file untouched' "$(h $cf) $(ls -A /etc/caddy | wc -l)" "$c $(($(ls -A "$w/caddy" | wc -l) + 1))"
 done
 umount /etc/caddy; same '…and the real one still in place' "$(h $cf)" "$c"
+# The Caddyfile is other people's too.
+f=/srv/inklists/current/deploy/caddy-site.sh; cp -p $cf "$w/cf2"
+bash $f remove >/tmp/o 2>&1 & p=$!; until compgen -G '/etc/caddy/.inklists-back.*' >/dev/null || ! kill -0 $p 2>/dev/null; do :; done; echo '# added by someone else' >> $cf; wait $p
+same 'an edit that someone makes meanwhile is kept' "$? $(tail -1 $cf) $(grep -c '>>> inklists' $cf)" '1 # added by someone else 1'
+cp -p "$w/cf2" $cf; printf 'five.home.test {\n\trespond "five"\n}\n' >> $cf
+no 'edits that Caddy does not run yet are not put live' 'not running yet' bash $f remove; ok '…and stay in the file' $(grep -c five.home.test $cf)
+# A block pasted by hand, with no empty line around it.
+python3 -I - $cf "$w/cf2" <<'PY'
+import sys
+t = open(sys.argv[2]).read(); i = t.index('# >>> inklists'); j = t.index('# <<< inklists') + len('# <<< inklists\n')
+open(sys.argv[1], 'w').write('# mine\n' + t[i:j] + t[:i] + t[j:])
+PY
+{ echo '# mine'; sed '/^# >>> inklists/,/^# <<< inklists/d' "$w/cf2"; } > "$w/want"; systemctl reload caddy
+t 'a block pasted by hand can be removed' bash $f remove; same '…without touching the lines around it' "$(h $cf)" "$(h "$w/want")"
+cp -p "$w/cf2" $cf; systemctl reload caddy; for i in $(seq 20); do [[ $(curl -s -o /dev/null -w '%{http_code}' $site/) == 200 ]] && break; sleep 1; done
 mv $D/lists.sqlite $D/away; no 'an upgrade never starts empty lists over missing ones' 'are missing' bash "$go"; mv $D/away $D/lists.sqlite
-systemctl start inklists-nightly; N=$(count); echo "$N" > /root/count; echo "$w/slow/deploy/go-live.sh" > /root/go   # the release these lists now belong to
+systemctl start inklists-nightly; N=$(count); echo "$N" > /root/count; echo "$w/nxt/deploy/go-live.sh" > /root/go   # the release these lists now belong to
 
 # Family-size load: 8 open phones, each checking every 3 seconds, for 15 seconds.
 python3 - "$site" "$T" > "$w/load" <<'PY'
@@ -154,6 +193,7 @@ same 'with no database it says unavailable' "$(post sync '{}' "$T" | field "['er
 t 'restoring the copy' inklists-admin restore /var/lib/inklists/data/copy.sqlite
 inv=$(inklists-admin invite Alex); inv=${inv##*=}
 T=$(post invite/accept "{\"invite\":\"$inv\",\"password\":\"rehearsal-new\",\"kind\":\"app\",\"device\":\"app\"}" | field "['token']"); same 'a new invite opens the restored lists' "$(count)" "$N"
-log=$(grep -v -E 'syntax error|does not exist|does not match this release' /var/lib/inklists/data/error.log); same 'PHP logged only the faults made on purpose' "$log" ''
+# Requests that had just opened the lists when an upgrade moved them get an error, and are sent again.
+log=$(grep -v -E 'syntax error|does not exist|does not match this release|unable to open database file|disk I/O error|readonly database' /var/lib/inklists/data/error.log); same 'PHP logged only the faults made on purpose' "$log" ''
 echo "$T" > /root/token
 echo "part 1: $P passed, $F failed"; [[ $F == 0 ]]

@@ -23,30 +23,46 @@ getent passwd inklists >/dev/null \
 install -d -m 0755 $srv $srv/releases $var
 install -d -m 0700 -o inklists -g inklists $var/data $var/private
 install -d -m 2750 -o inklists -g "$(id -gn "$reader")" $var/offsite
-if [[ ! -d $rel ]]; then
+stamp=${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
+parts=(bin deploy migrations public src COMMIT)
+whole() { local p; for p in "${parts[@]}"; do diff -rq -- "$p" "$rel/$p" >/dev/null 2>&1 || return 1; done; }
+if ! whole; then    # not there yet, or a power cut left it with empty files
     [[ ! -d $rel.part ]] || find "$rel.part" -delete
     install -d -m 0755 "$rel.part"
-    cp -r --no-preserve=all bin deploy migrations public src COMMIT "$rel.part/"
+    cp -r --no-preserve=all "${parts[@]}" "$rel.part/"
     chmod -R u=rwX,go=rX "$rel.part"
+    sync -f "$rel.part"
+    [[ ! -d $rel ]] || mv -T "$rel" "$rel.damaged-$stamp"
     mv -T "$rel.part" "$rel"
 fi
 old=$(readlink $srv/current 2>/dev/null || true)
 at() { local file=$1; shift; INKLISTS_CODE=$rel INKLISTS_DB=$file bash "$rel/deploy/inklists-admin" "$@"; }
 opens() { [[ $(INKLISTS_CODE=$1 INKLISTS_DB=$2 bash "$rel/deploy/inklists-admin" version 2>/dev/null) == current ]]; }
-move() { local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" || return 1; done; }
+# Moves a whole database, the main file last: until that one has moved, the lists still count as being at $1.
+move() { [[ -f $1 ]] || return 1; local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" || return 1; done; }
 drop() { rm -f -- "$1" "$1-wal" "$1-shm" "$1.part" "$1.part-journal"; }
 stopped=$var/data/stopped.sqlite; next=$var/data/next.sqlite; trial=$var/data/trial.sqlite
 readonly srv rel var db pool unit stopped next trial    # undo depends on these: nothing may stand in for them
-stamp=${commit:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
-# An upgrade that was cut off (power, kill -9) may have left the lists set aside. If the release in use can open
-# the live file, that upgrade had finished; otherwise nobody could save anything to it, and the lists go back.
-if [[ -e $stopped ]]; then
-    if [[ -n $old && -e $db ]] && opens "$old" $db; then move $stopped "$var/private/left-$stamp.sqlite"
-    else [[ ! -e $db ]] || move $db "$var/private/unfinished-$stamp.sqlite"; move $stopped $db; fi
-fi
-[[ -e $db || -z $old ]] || fail "InkLists is installed but its lists ($db) are missing. Restore a copy first; see README.md. Nothing was changed."
+# While the lists are set aside, an empty folder holds their place: nothing can then start empty lists there, not even
+# the installer of an older release.
+unblock() { [[ ! -d $db ]] || rmdir -- $db; }
+# Puts lists that were set aside back. Never deletes any: the file that is not used is kept in private/.
+put_back() {
+    [[ -f $stopped ]] || return 0
+    unblock || return 1
+    if [[ -f $db ]]; then echo "install: also keeping the other copy of the lists: $var/private/unused-$stamp.sqlite" >&2; fi
+    if [[ -f $db && $1 == yes ]]; then move $stopped "$var/private/unused-$stamp.sqlite"
+    else { [[ ! -f $db ]] || move $db "$var/private/unused-$stamp.sqlite"; } && move $stopped $db; fi
+}
+in_use() { [[ -n $old && -f $db ]] && opens "$old" $db && echo yes || echo no; }
+# An upgrade that was cut off (power, kill -9) may have left the lists set aside. A live file that the release in use
+# can open may hold newer edits, so it stays; so does one with no release at all, because it was finished before it was
+# moved there. Any other live file was never in use.
+kept=$(in_use); [[ -n $old || ! -f $db ]] || kept=yes
+put_back "$kept" && unblock || fail "the lists were set aside by an upgrade that was cut off, and could not be put back. They are safe in $var/data."
+[[ -f $db || -z $old ]] || fail "InkLists is installed but its lists ($db) are missing. Restore a copy first; see README.md. Nothing was changed."
 before=$var/private/before-$stamp.sqlite; upgrade=0
-if [[ -e $db ]]; then
+if [[ -f $db ]]; then
     # Try this release on a copy first, so a release that cannot open the database never goes live.
     at $db copy "$before" >/dev/null
     drop $trial
@@ -56,31 +72,36 @@ if [[ -e $db ]]; then
 fi
 pool_was=; [[ ! -e $pool ]] || { pool_was=$(mktemp); cp -p $pool "$pool_was"; }
 
-# Nothing below is in use until the last step, the switch. So undoing never throws away a saved edit: while the
-# lists are being upgraded the site answers with an error, and phones keep their edits and send them again.
+# Nothing below is in use until the last step, the switch: while the lists are being upgraded the site answers with
+# an error, and phones keep their edits and send them again.
 undo() {
     [[ $BASHPID == "$$" ]] || exit 1
     set +e; trap - ERR; trap '' HUP INT TERM PIPE
     # With no $db yet, a $db-wal beside it still belongs to the lists set aside and holds the newest edits.
     drop $next
-    if [[ -e $stopped ]]; then [[ ! -e $db ]] || drop $db; move $stopped $db; fi
+    local result='the previous state is back.'
+    put_back "$(in_use)" && unblock || result="the lists are safe in $var/data, but not in use. Run this again."
     if [[ -n $pool_was ]]; then cp -p "$pool_was" $pool; else rm -f $pool; fi
     php-fpm8.3 -t 2>/dev/null && systemctl reload php8.3-fpm
-    fail 'that did not work; the previous state is back.'
+    fail "that did not work; $result"
 }
 set -E
 trap undo ERR HUP INT TERM
 if (( upgrade )); then
     systemctl stop inklists-nightly.service 2>/dev/null || true
     mv -T -- $db $stopped                      # from here every new request is refused
-    pids=$(pgrep -u inklists -f '^php-fpm: pool inklists' || true)
+    mkdir -m 0700 $db
+    pids=$(pgrep -u inklists || true)          # pages and inklists-admin commands
     for p in $pids; do kill -KILL "$p" 2>/dev/null || true; done    # unanswered edits are sent again
     for p in $pids; do for _ in {1..50}; do [[ -e /proc/$p ]] || break; sleep .1; done; [[ ! -e /proc/$p ]]; done
     for s in -wal -shm; do [[ ! -e $db$s ]] || mv -T -- "$db$s" "$stopped$s"; done
     at $stopped copy "$before" >/dev/null
+    [[ -s $before ]]
     drop $next
     at $stopped copy $next >/dev/null
     at $next migrate
+    [[ -s $next ]]
+    unblock
     move $next $db
 else
     at $db migrate
@@ -93,6 +114,7 @@ python3 -I "$rel/deploy/fpm-check.py" "$rel/public"
 trap '' HUP INT TERM
 ln -sfnT "$rel" $srv/current
 trap - ERR
+sync -f $var
 drop $stopped                                  # $before is a checked copy of it
 trap - HUP INT TERM
 [[ -z $pool_was ]] || rm -f "$pool_was"

@@ -20,7 +20,7 @@ final class Auth
 
     public function __construct(private readonly PDO $pdo) {}
 
-    private static function nameKey(string $name): string
+    public static function nameKey(string $name): string
     {
         return mb_strtolower(trim((string)preg_replace('/\s+/u', ' ', $name)));
     }
@@ -74,7 +74,7 @@ final class Auth
     {
         $this->openInvite($token);
         if (mb_strlen($password) < 8 || strlen($password) > 200) {
-            throw new HttpError(422, 'bad_password', 'Use a password of at least 8 characters.');
+            throw new HttpError(422, 'bad_password', strlen($password) > 200 ? 'That password is too long.' : 'Use a password of at least 8 characters.');
         }
         $hash = password_hash($password, PASSWORD_ARGON2ID, self::COST);
         return Db::write($this->pdo, function () use ($token, $hash, $kind, $label): array {
@@ -92,7 +92,11 @@ final class Auth
         $key = self::nameKey($name);
         // One home has a whole /64 of IPv6 addresses, so those count as one.
         $ip = (string)@inet_pton($address);
-        $address = strlen($ip) === 16 ? bin2hex(substr($ip, 0, 8)) : $address;
+        if (str_starts_with($ip, str_repeat("\0", 10) . "\xff\xff")) {
+            $address = (string)inet_ntop(substr($ip, 12)); // an IPv4 address in IPv6 form
+        } elseif (strlen($ip) === 16) {
+            $address = bin2hex(substr($ip, 0, 8));
+        }
         // The attempt is counted before the password is checked, so parallel guesses cannot slip past.
         Db::write($this->pdo, function () use ($key, $address): void {
             $now = Db::nowMs();

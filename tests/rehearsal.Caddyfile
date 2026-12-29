@@ -1,6 +1,11 @@
 {
 	local_certs
 	skip_install_trust
+	pki {
+		ca other {
+			name "A certificate nobody here trusts"
+		}
+	}
 }
 
 one.home.test {
@@ -13,6 +18,19 @@ two.home.test, three.home.test {
 
 http://plain.home.test {
 	respond "plain"
+}
+
+private.home.test {
+	tls {
+		issuer internal {
+			ca other
+		}
+	}
+	respond "private"
+}
+
+*.home.test {
+	respond "any other name"
 }
 
 odd.home.test:8443 {
