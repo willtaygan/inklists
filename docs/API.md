@@ -14,7 +14,8 @@ after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it 
 
 `401 signed_out` on any call means the token is finished: take the lists off the phone and ask for the password. Keep unsent edits
 only for the same person, and ask before signing out, or somebody else's sign-in, drops them or refused edits not read yet. Do not sync
-between sending a sign-in and storing whose lists these are, or one person's edits go out as the other's.
+between sending a sign-in and storing whose lists these are, or one person's edits go out as the other's; that
+also holds if the app is closed in between. A `401` to a call sent before a newer sign-in says nothing about the newer one.
 
 ## sync: the one main call
 

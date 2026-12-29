@@ -88,7 +88,7 @@ export class Store {
       const me = reply.me ?? this.meta.me;
       const refused = batch.map(w => w.op).filter((op, i) => ['gone', 'rejected'].includes(reply.results[i]?.status));
       await this.storage.commit({ reset: reply.reset, lists: reply.lists, items: reply.items, sent: batch.map(w => w.key), refused,
-        meta: { cursor: reply.cursor, epoch: reply.epoch, me } });
+        meta: { ...this.meta, cursor: reply.cursor, epoch: reply.epoch, me } });
       await this.load(reply.reset ? [] : reply.items.filter(i => i.changed_by !== me?.id).map(i => i.id));
       if (batch.length < 200) return;
     }
@@ -181,6 +181,7 @@ export class IdbStorage {
       return () => {};
     });
   }
+  setMeta(meta) { return this.tx('readwrite', s => { s('meta').put(meta, 'meta'); return () => {}; }); }
   /** Signing in or out: remove the lists from this phone. Waiting edits stay only for the same person. */
   wipe(meta, keepWaiting) {
     return this.tx('readwrite', s => {

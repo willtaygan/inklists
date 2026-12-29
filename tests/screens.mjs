@@ -15,9 +15,10 @@ try {
     await ctx.addInitScript(() => { const open = IDBFactory.prototype.open; IDBFactory.prototype.open = function (...a) { const r = open.apply(this, a); r.addEventListener('success', () => { window.phoneDb = r.result; }); return r; }; });
     // Lets a test hold back or fail the phone's syncing: window.net = 'hold' or 'fail'.
     await ctx.addInitScript(() => {
-      const real = window.fetch; Object.assign(window, { held: [], sent: 0 });
+      const real = window.fetch; Object.assign(window, { held: [], sent: 0, syncs: 0 });
       window.fetch = (url, o) => {
         if (!String(url).endsWith('/sync')) return real(url, o);
+        window.syncs++;
         const go = async () => { const r = await real(url, o); if (JSON.parse(o.body).ops.length) window.sent++; return r; };
         if (window.net === 'fail') return Promise.reject(new TypeError('no signal'));
         return window.net === 'hold' ? new Promise((yes, no) => window.held.push(() => go().then(yes, no))) : go();
@@ -199,10 +200,13 @@ try {
   await add(second, 'Tent');
   await second.getByText('Offline. 1 change').waitFor();
   kim.removeAllListeners('dialog'); asked.length = 0;
+  let safe = false;
   kim.on('dialog', async d => {
     asked.push(d.message());
     await second.evaluate(() => { window.net = 'ok'; dispatchEvent(new Event('online')); });
-    await new Promise(r => setTimeout(r, 2500));
+    await new Promise(r => setTimeout(r, 1500));
+    await second.reload(); await new Promise(r => setTimeout(r, 1000));
+    safe = await second.getByRole('button', { name: 'Sign in' }).isVisible();
     await d.dismiss();
   });
   await kim.goto(`/#invite=${inviteOf(admin(s.db, 'add-person', 'Lee'))}`);
@@ -210,6 +214,7 @@ try {
   await ok('saying no on an invite leaves the first person to sign in', async () => { await wasAsked(); await freshPage(kim); await kim.getByText('Sign in as Kim').waitFor(); });
   const owner = () => runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), "SELECT p.name FROM items i JOIN people p ON p.id = i.created_by WHERE i.text = 'Tent'"));`, { DB: s.db });
   check('another window does not send them as the new person', asked.length === 1 && owner() === '[]', [asked, owner()]);
+  check('an app closed while asking and opened again does not go on as the first person', safe);
   await second.close();
   await kim.evaluate(() => { window.net = 'ok'; });
   const enterAs = async who => { await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password').fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
@@ -231,6 +236,41 @@ try {
   await enterAs('Lee');
   await ok('so does signing in as someone else', async () => { await wasAsked(); await freshPage(kim); await kim.getByText('Sign in as Kim').waitFor(); check('…and asked', asked.length === 1, asked); });
   await enterAs('Kim'); await ok('and the edit is still shown', () => unread.waitFor());
+
+  // An invite that fails leaves the person signed in, and the lists go on being kept in step.
+  const inviteFor = who => inviteOf(admin(s.db, 'add-person', who));
+  const openInvite = async (invite, who) => { await kim.evaluate(i => { location.hash = `#invite=${i}`; }, invite); await kim.getByRole('heading', { name: `Hello, ${who}` }).waitFor(); await kim.getByLabel(/New password/).fill(`${who}-password`); };
+  const save = () => kim.getByRole('button', { name: 'Save and open my lists' }).click();
+  await openInvite(inviteFor('Mia'), 'Mia');
+  runPhp(`InkLists\\Db::open(getenv('DB'))->exec('DELETE FROM invites');`, { DB: s.db });
+  await save(); await kim.locator('form .error').getByText(/\w/).waitFor();
+  await kim.evaluate(() => { location.hash = '#/'; window.syncs = 0; });
+  await ok('after a failed invite the lists stay, and stay in step', async () => { await kim.getByRole('heading', { name: 'Lists', exact: true }).waitFor(); await kim.waitForFunction(() => window.syncs > 1); });
+
+  // An edit that arrives while the question is open was not part of the answer.
+  const other = await kim.context().newPage(); await other.goto('/'); await other.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+  kim.removeAllListeners('dialog'); asked.length = 0;
+  kim.on('dialog', async d => {
+    asked.push(d.message());
+    if (asked.length > 1) return d.dismiss();
+    await other.evaluate(async () => { const { IdbStorage } = await import('/core.js'); await new IdbStorage().add([{ id: 'late-edit-1', type: 'list', target: 'late-list-1', create: true, set: { name: 'Late' }, made_at: Date.now(), base: 0 }], ''); });
+    await d.accept();
+  });
+  await openInvite(inviteFor('Noa'), 'Noa'); await save();
+  await ok('an edit made while it asks makes it ask again', async () => { await freshPage(kim); check('…with the new number', /^1 /.test(asked[0]) && /^2 /.test(asked[1]), asked); });
+  await other.close(); asked.length = 0;
+  await enterAs('Kim'); await ok('and it is kept', () => kim.getByRole('button', { name: /Late/ }).waitFor());
+
+  // An old sign-in's refusal that arrives late must not end the new one.
+  const newLink = JSON.parse(runPhp(`$p = InkLists\\Db::open(getenv('DB')); echo json_encode((new InkLists\\Auth($p))->invite(InkLists\\Db::row($p, "SELECT id FROM people WHERE name = 'Kim'")['id']));`, { DB: s.db }));
+  await openInvite(newLink.token ?? newLink, 'Kim');
+  await kim.evaluate(async () => {
+    window.net = 'hold'; window.held.length = 0; dispatchEvent(new Event('online'));
+    await fetch('/api/v1/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  });
+  await kim.waitForFunction(() => window.held.length > 0);
+  await save(); await kim.evaluate(() => { window.net = 'ok'; window.held.forEach(go => go()); });
+  await ok('a late refusal of the old sign-in does not end the new one', async () => { await kim.getByRole('button', { name: /Late/ }).waitFor(); await new Promise(r => setTimeout(r, 1500)); check('…and it stays', await kim.getByRole('button', { name: /Late/ }).isVisible()); });
 
   // The phone's own database keeps the promises that sync.mjs checks with the one in memory.
   const kept = await alex.evaluate(async () => {

@@ -40,6 +40,7 @@ async function pump() {
   if (!signedIn()) return;
   clearTimeout(timer);
   running = true;
+  const { since } = store.meta;
   try {
     do {
       again = false;
@@ -49,7 +50,7 @@ async function pump() {
     } while (again);
     failures = 0; problem = '';
   } catch (e) {
-    if (e.status === 401) await signedOut();
+    if (e.status === 401) await signedOut(since);
     else { failures++; problem = e.status === 0 ? 'Offline' : 'InkLists is not answering'; }
   } finally {
     running = false;
@@ -60,28 +61,57 @@ async function pump() {
 tabs?.addEventListener('message', async () => { await store.load(); signedIn() ? refresh() : go(); });
 addEventListener('online', pump);
 
-/** This phone was signed out: take the lists off it, but keep unsent edits for the same person. */
-async function signedOut() {
-  await alone(() => storage.wipe({ me: store.meta.me, signed_out: true }, true));
+/** This phone was signed out: take the lists off it, but keep unsent edits for the same person.
+ *  @param since the sign-in that was refused: a late refusal must not end a newer one. */
+async function signedOut(since) {
+  const over = await alone(async () => {
+    await store.load();
+    if (store.meta.since !== since) return false;
+    await storage.wipe({ me: store.meta.me, signed_out: true }, true);
+    return true;
+  });
   await store.load();
+  if (!over) return;
   tabs?.postMessage('changed');
   go();
 }
 /** Edits that signing out, or in as someone else, would drop: not sent yet, or refused and not read yet. */
 const unsaved = () => store.waiting.length + store.lost().length;
-/** @param request signs in. No window syncs from before it until the lists here are the new person's, or one person's edits
- *  would go out under the other's cookie. */
-async function enter(request) {
-  clearTimeout(timer);
-  const kept = await alone(async () => {
-    const { person } = await request();
+/** Ask before dropping them, and again if another window added more meanwhile. */
+async function mayDrop(question) {
+  for (let agreed = 0; ;) {
     await store.load();
-    const was = store.meta.me, n = unsaved();
-    const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
-    const stop = was && !same && n && !confirm(`${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`);
-    await storage.wipe(stop ? { me: was, signed_out: true } : { me: person }, stop || same);
-    return stop ? was : null;
-  });
+    const n = unsaved();
+    if (n <= agreed) return true;
+    if (!confirm(question(n))) return false;
+    agreed = n;
+  }
+}
+/** @param request signs in. No window syncs from before it until the lists here are the new person's, or one person's edits
+ *  would go out under the other's cookie. The phone counts as signed out meanwhile, in case the app is closed halfway. */
+async function enter(request) {
+  let kept;
+  try {
+    kept = await alone(async () => {
+      await store.load();
+      const before = store.meta, was = before.me;
+      if (signedIn()) { await storage.setMeta({ ...before, signed_out: true }); tabs?.postMessage('changed'); }
+      let person;
+      try { ({ person } = await request()); } catch (e) {
+        if (e.status) await storage.setMeta(before); // no answer at all: nobody knows whose the cookie is now
+        throw e;
+      }
+      const same = was?.id === person.id || was?.name.toLowerCase() === person.name.toLowerCase(); // removed and invited again
+      const stop = was && !same && !await mayDrop(n => `${n} ${n === 1 ? 'change' : 'changes'} made on this phone by ${was.name} ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign in as ${person.name} and lose ${n === 1 ? 'it' : 'them'}?`);
+      await storage.wipe(stop ? { me: was, signed_out: true } : { me: person, since: newId() }, stop || same);
+      return stop ? was : null;
+    });
+  } catch (e) {
+    await store.load();
+    tabs?.postMessage('changed');
+    pump();
+    throw e;
+  }
   await store.load();
   tabs?.postMessage('changed');
   if (kept) {
@@ -343,13 +373,19 @@ function removedScreen(id) {
 
 async function settingsScreen() {
   const me = store.meta.me, error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
-  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut() : (error.textContent = e.message); } };
+  const { since } = store.meta;
+  const act = work => async () => { error.textContent = ''; try { await work(); } catch (e) { e.status === 401 ? signedOut(since) : (error.textContent = e.message); } };
   const leave = act(async () => {
     await pump();
-    const n = unsaved();
-    if (n && !confirm(`${n} of your changes ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign out and lose ${n === 1 ? 'it' : 'them'}?`)) return;
-    await api('logout');
-    await alone(() => storage.wipe({}, false)); await store.load(); tabs?.postMessage('changed');
+    if (!signedIn()) return;
+    const left = await alone(async () => {
+      if (!await mayDrop(n => `${n} of your changes ${n === 1 ? 'is' : 'are'} not saved in InkLists. Sign out and lose ${n === 1 ? 'it' : 'them'}?`)) return false;
+      await api('logout');
+      await storage.wipe({}, false);
+      return true;
+    });
+    if (!left) return;
+    await store.load(); tabs?.postMessage('changed');
     location.hash = '#/'; go();
   });
   show('Settings', back(), h('h1', {}, 'Settings'), h('p', {}, `Signed in as ${me.name}.`), h('button', { class: 'link', onclick: leave }, 'Sign out of this device'), error, rest);
