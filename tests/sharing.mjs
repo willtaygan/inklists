@@ -167,7 +167,12 @@ try {
   await go(mine, /^Can invite other people: No/);
   await ok('allows it, and is told so', () => mine.getByText('Ben can now invite other people, in Settings.').waitFor());
   await go(mine, 'Manage Ben'); await ok('and the menu says Yes', () => mine.getByRole('button', { name: /^Can invite other people: Yes/ }).waitFor()); await go(mine, 'Close');
-  for (const _ of [1, 2]) await his.waitForResponse(r => r.url().endsWith('/sync')); // the first may have been on its way already
+  await ok('the invite box comes up in the Settings Ben has open', () => his.getByLabel('Name of someone to invite').waitFor({ timeout: 10000 }));
+  await call(s, 'people/can-invite', { id: who.Ben, on: false }, tokens.Ann);
+  await ok('and goes when it is taken back', () => his.getByLabel('Name of someone to invite').waitFor({ state: 'detached', timeout: 10000 }));
+  await call(s, 'people/can-invite', { id: who.Ben, on: true }, tokens.Ann); await his.getByLabel('Name of someone to invite').waitFor({ timeout: 10000 });
+  await his.getByLabel('Name of someone to invite').fill('Half a na'); for (const _ of [1, 2]) await his.waitForResponse(r => r.url().endsWith('/sync'));
+  check('what is typed there stays', await his.getByLabel('Name of someone to invite').inputValue() === 'Half a na');
   await his.goto('/#/'); await go(his, /^Shed/); await sharing(his); await go(his, 'Invite someone');
   await ok('Ben gets the invite box from the sharing page', () => his.getByLabel('Name of someone to invite').waitFor());
   check('and nothing else of the admin’s', await his.getByRole('button', { name: /^Manage/ }).count() === 0 && await his.getByRole('heading', { name: 'People' }).count() === 0);

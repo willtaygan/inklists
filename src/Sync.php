@@ -270,7 +270,8 @@ final class Sync
                 Db::run($this->pdo, 'UPDATE counter SET purged_rev = max(purged_rev, ?)', [$gone['top']]);
             }
             $ops = Db::run($this->pdo, 'DELETE FROM applied_ops WHERE at < ?', [$this->now() - 6 * self::KEEP_REMOVED_MS]);
-            Db::run($this->pdo, 'DELETE FROM invites WHERE expires_at < ?', [Db::nowMs() - self::KEEP_REMOVED_MS]);
+            // An expired invite of someone who has not joined stays: it says who may send them a new one.
+            Db::run($this->pdo, 'DELETE FROM invites WHERE expires_at < ? AND person_id IN (SELECT id FROM people WHERE password_hash IS NOT NULL)', [$this->now() - self::KEEP_REMOVED_MS]);
             return ['items' => $gone['n'], 'changes' => $ops];
         });
     }

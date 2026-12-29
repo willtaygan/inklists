@@ -631,7 +631,8 @@ function removedScreen(id) {
 
 /** @param from the list whose sharing page led here to invite someone */
 async function settingsScreen(from) {
-  const me = store.meta.me, error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
+  let { me } = store.meta;
+  const error = h('p', { class: 'error', role: 'alert' }), rest = h('div', {}, h('p', { class: 'soft' }, 'Loading…'));
   const { since } = store.meta;
   const act = work => async () => { error.textContent = ''; try { await work(); return true; } catch (e) { if (e.status === 401) return signedOut(since); error.textContent = e.message; error.scrollIntoView({ block: 'nearest' }); } };
   const leave = act(async () => {
@@ -691,6 +692,10 @@ async function settingsScreen(from) {
     ['Remove from InkLists', 'Signs them out everywhere. Lists they shared stay.', () => {
       if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.${p.can_invite ? ' Invites they sent that nobody used yet stop working.' : ''}`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
     }, 'danger']);
+  refresh = () => { // an admin may allow it, or stop it, while this is open
+    const now = store.meta.me;
+    if (now && canInvite(now) !== canInvite(me)) { me = now; draw(); }
+  };
   await draw();
   out.hidden = false;
 }
