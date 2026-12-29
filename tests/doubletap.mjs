@@ -13,7 +13,7 @@ try {
   const settled = async (l, want) => { let is; for (let i = 0; i < 30 && (is = await state(l)) !== want; i++) await new Promise(r => setTimeout(r, 100)); return is; };
   for (const [kind, options, view, on] of [[webkit, {}, devices['iPhone 15'], 'phone'], [chromium, { channel: 'msedge' }, { viewport: { width: 1280, height: 800 } }, 'laptop']]) {
     browsers.push(await kind.launch(options));
-    const p = await (await browsers.at(-1).newContext({ ...view, baseURL: s.url })).newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
+    const p = await (await browsers.at(-1).newContext({ ...view, baseURL: s.url, serviceWorkers: 'block' })).newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
     await p.goto('/'); await p.getByLabel('Your name').fill('Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
     // Two quick taps at one place, or more, as a phone or a mouse sends them.
     const twice = async (what, gap = 90, taps = 2) => {
@@ -56,6 +56,21 @@ try {
     await go(null, button(new RegExp(`^Long ${on}`))); await held(p.getByText(`Long ${on}`, { exact: true }));
     check(`${on}: a tap on a list opens it, also while the app looks for news`, await p.locator('h1').innerText() === `Long ${on}`, await p.locator('h1').innerText());
     await go(long, button('Show completed')); await held(button('Show completed')); check(`${on}: so does a tap on Show`, await button('Hide completed').isVisible());
+    // Whatever moves the page, a tap at that instant was meant for what was there before: it touches nothing else.
+    const jumps = await list(`Jumps ${on}`, 'c1', 'c2', 'c3', 'c4', 'c5'), all = 'c1,c2,c3,c4,c5'; let c0;
+    const aim = async (what, until, why, want) => {
+      await p.waitForTimeout(600); const b = await what.boundingBox(), x = b.x + 100, y = b.y + b.height / 2; if (on === 'laptop') await p.mouse.move(x, y);
+      await until(); if (on === 'phone') await p.touchscreen.tap(x, y); else { await p.mouse.down(); await p.mouse.up(); }
+      await p.waitForTimeout(500); await p.unroute('**/api/v1/sync'); await p.locator('#status').waitFor({ state: 'hidden' }); check(`${on}: ${why}`, await settled(jumps, want) === want, await state(jumps));
+    };
+    const moves = (what, how) => what.evaluate((e, y) => new Promise((r, no) => { const end = performance.now() + 9000, look = () => Math.abs(e.getBoundingClientRect().top - y) > 9 ? r() : performance.now() > end ? no(new Error('nothing moved')) : requestAnimationFrame(look); look(); }), how);
+    const whenMoved = (what, cause) => async () => { const y = (await what.boundingBox()).y; await cause(); await moves(what, y); };
+    const down = () => p.route('**/api/v1/sync', r => r.abort());
+    await go(jumps, item('c3')); await aim(item('c3'), whenMoved(item('c3'), down), 'a tap just as the signal goes completes no other item', all);
+    await down(); await p.locator('#status').waitFor(); await aim(item('c4'), whenMoved(item('c4'), () => p.unroute('**/api/v1/sync')), 'nor just as it comes back', all);
+    await send([{ type: 'item', target: c0 = id(), create: true, list: jumps, set: { text: 'c0' }, made_at: 1e12 }]); await item('c0').waitFor(); await send([{ type: 'item', target: c0, set: { deleted: true } }]); await item('c0').waitFor({ state: 'detached' });
+    await aim(item('c2'), whenMoved(item('c2'), () => send([{ type: 'item', target: c0, set: { deleted: false } }])), 'nor just as someone puts an item back', `c0,${all}`);
+    await item('c2').click(); await p.waitForTimeout(1000); check(`${on}: a moment later it counts`, await settled(jumps, 'c0,c1,c2 done,c3,c4,c5') === 'c0,c1,c2 done,c3,c4,c5', await state(jumps));
   }
   check('no screen reported an error', errors.length === 0, errors);
 } catch (e) { check('the walk-through finished', false, String(e.stack).slice(0, 700)); } finally { await Promise.all(browsers.map(b => b.close())); await s.stop(); }

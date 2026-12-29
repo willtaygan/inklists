@@ -1,11 +1,11 @@
 // The real screens in Safari's engine at iPhone size: two family members' phones side by side.
 import { mkdirSync, renameSync } from 'node:fs';
 import { webkit, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root, runPhp, shareNew } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, runPhp, shareNew, unhurried } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer();
-const browser = await webkit.launch();
+const browser = await webkit.launch().then(unhurried);
 const errors = [], asked = [];
 let answer = true; // to the browser's own yes/no boxes
 try {
@@ -129,6 +129,7 @@ try {
     await ticked(robin, 'Eggs');
   });
   await robin.evaluate(() => { window.net = 'ok'; window.held.slice(1).forEach(go => go()); });
+  await alex.locator('ul[aria-label=Completed] [aria-label=Eggs]').waitFor(); // it has moved there
   await item(alex, 'Eggs').click(); await ticked(alex, 'Eggs', false); await ticked(robin, 'Eggs', false);
 
   // Without a signal
@@ -290,7 +291,8 @@ try {
   check('an app closed while asking and opened again does not go on as the first person', safe);
   await second.close();
   await kim.evaluate(() => { window.net = 'ok'; });
-  const enterAs = async who => { await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
+  // Faster than any person: a second tap on Sign in within half a second of the first would count as a double tap.
+  const enterAs = async who => { await kim.waitForTimeout(500); await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
   await enterAs('Kim'); await kim.getByRole('button', { name: /Camping/ }).click(); await item(kim, 'Tent').waitFor();
   await ok('they go as the person who made them', async () => { for (let i = 0; owner() !== '[{"name":"Kim"}]'; i++) if (i > 20) throw new Error(owner()); });
 

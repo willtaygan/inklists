@@ -62,6 +62,30 @@ export async function shareNew(s, name) {
 }
 export const id = () => randomUUID();
 
+/** Tap like a person, who first sees what is there: wait until the page has been still for a moment. The app ignores a tap where
+ *  something else was a moment ago, and a robot is fast enough to run into that. doubletap.mjs tests that rule and does without this. */
+export function unhurried(browser) {
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async options => {
+    const ctx = await newContext(options), newPage = ctx.newPage.bind(ctx);
+    await ctx.addInitScript(() => { window.changedAt = -1000; new MutationObserver(() => { window.changedAt = performance.now(); }).observe(document, { subtree: true, childList: true, attributeFilter: ['hidden'] }); });
+    ctx.newPage = async () => {
+      const page = await newPage(), proto = Object.getPrototypeOf(page.locator('body'));
+      if (!proto.unhurried) for (const how of ['click', 'tap']) {
+        const real = proto[how]; proto.unhurried = true;
+        proto[how] = async function (...a) {
+          await this.waitFor().catch(() => {}); // the tap itself says what is wrong
+          await this.page().waitForFunction(() => !(performance.now() - window.changedAt < 320), null, { timeout: 3000 }).catch(() => {});
+          return real.apply(this, a);
+        };
+      }
+      return page;
+    };
+    return ctx;
+  };
+  return browser;
+}
+
 let pass = 0; const failed = [];
 export function check(name, ok, detail) {
   if (ok) { pass++; } else { failed.push(name); console.log(`FAIL  ${name}`, detail === undefined ? '' : JSON.stringify(detail)); }

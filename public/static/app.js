@@ -163,7 +163,7 @@ async function editWithUndo(message, changes, back) {
 
 // ---- Screens ----
 let refresh = () => {}, news = new Set();
-store.onchange = ids => { for (const id of ids) news.add(id); paintLost(); refresh(); };
+store.onchange = ids => steady(() => { for (const id of ids) news.add(id); paintLost(); refresh(); });
 /** What the server could not keep, on every screen until the person has read it: this phone may hold the only copy. */
 let painted = '[]';
 function paintLost() {
@@ -242,6 +242,23 @@ document.addEventListener('click', e => {
   if (burst && !e.target.closest('.back') && thing(document.elementFromPoint(x, y)) !== on) { e.stopPropagation(); e.preventDefault(); } // two steps back, in a hurry, are meant
 }, true);
 
+/** News, a lost signal or one's own last tap can move the page. A tap in that instant was meant for what was there before, so
+ *  for a moment a tap does nothing where something else was. */
+let before = []; // what could be tapped, and where, until just now
+const places = () => [...document.querySelectorAll('#lost button, #screen button, #screen input')].map(e => [e, e.getBoundingClientRect()]);
+function steady(draw) {
+  const was = places();
+  draw();
+  const is = new Map(places()), now = performance.now();
+  before = before.filter(b => now - b.at < 300);
+  if (was.some(([e, r]) => !(Math.abs(r.top - is.get(e)?.top) < 1))) before.push({ at: now, was });
+}
+document.addEventListener('click', e => {
+  const b = e.detail && e.target.closest('button'), x = e.clientX, y = e.clientY, now = performance.now();
+  const other = ([a, r]) => a !== b && x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  if (b && !dialog.contains(b) && !toast.contains(b) && before.some(({ at, was }) => now - at < 300 && was.some(other))) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+
 /** Back first closes an open box, and asks before it drops a choice that was not saved. For that, those add a step
  *  of their own to the browser's history. When it is no longer needed, the next page takes its place or Back skips it. */
 let step = !!history.state?.step, unsavedChoice = false;
@@ -279,6 +296,11 @@ function go() {
   refresh = () => {};
   if (at.startsWith('#invite=')) return welcome(at.slice(8));
   if (!signedIn()) return signIn();
+  draw(page, id);
+  const paint = refresh; // from here on; what a page starts with can be tapped at once
+  refresh = () => steady(paint);
+}
+function draw(page, id) {
   if (page === 'list') return listScreen(id);
   if (page === 'sharing') return sharingScreen(id);
   if (page === 'removed') return removedScreen(id);
@@ -468,16 +490,9 @@ function listScreen(id) {
     settle = setTimeout(() => { settling.clear(); refresh(); }, 700);
     return editWithUndo('Completed', [{ type: 'item', target: itemId, set: { done: true } }], { done: false });
   }
-  // When items leave, the ones below move up. A tap in that instant was meant for what was there before, so it does nothing.
-  let moved = 0, from = 0;
-  todo.addEventListener('click', e => {
-    if (e.detail && performance.now() - moved < 300 && [...todo.children].indexOf(e.target.closest('li')) >= from) { e.stopPropagation(); e.preventDefault(); }
-  }, true);
   /** Draw the items. If the one with the focus moves away, the next one gets it, so a keyboard can go on from there. */
-  function draw(staying, leaving) {
+  function rows(staying, leaving) {
     const li = document.activeElement?.closest('#screen li'), ul = li?.parentElement, ids = ul ? [...ul.children].map(x => x.dataset.id) : [];
-    const keep = new Set(staying.map(i => i.id)), first = [...todo.children].findIndex(x => !keep.has(x.dataset.id));
-    if (first >= 0) { moved = performance.now(); from = first; }
     patch(todo, staying, make, update);
     patch(done, leaving, make, update);
     if (!li || li.isConnected) return;
@@ -495,7 +510,7 @@ function listScreen(id) {
     const staying = i => !i.done || settling.has(i.id);
     const leaving = items.filter(i => !staying(i)), show = shown();
     if (!show && leaving.some(i => news.has(i.id))) bar.classList.add('news'); // someone else completed it, out of sight
-    const focus = draw(items.filter(staying), leaving);
+    const focus = rows(items.filter(staying), leaving);
     write(count, `Completed (${leaving.length})`);
     write(flip, show ? 'Hide' : 'Show');
     flip.setAttribute('aria-label', `${flip.textContent} completed`); flip.setAttribute('aria-expanded', show);

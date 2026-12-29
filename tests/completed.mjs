@@ -1,11 +1,11 @@
 // The Completed section, at iPhone size in Safari's engine and at laptop size in Edge.
 import { mkdirSync } from 'node:fs';
 import { webkit, chromium, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root, shareNew } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, shareNew, unhurried } from './lib.mjs';
 
 const shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
 const s = await startServer(), errors = [];
-const [safari, edge] = await Promise.all([webkit.launch(), chromium.launch({ channel: 'msedge' })]);
+const [safari, edge] = await Promise.all([webkit.launch().then(unhurried), chromium.launch({ channel: 'msedge' }).then(unhurried)]);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 try {
   const open = async (browser, name, options, ...flags) => {
@@ -44,13 +44,14 @@ try {
   await wait(400); // the list must have been still for a moment, or the first tap is ignored too
   const under = await phone.evaluate(() => new Promise(done => {
     const ul = document.querySelector('ul[aria-label="To get"]'), b = ul.firstChild.firstChild.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
-    const tap = () => { const e = document.elementFromPoint(x, y); e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })); return e.getAttribute('aria-label'); };
+    const tap = () => { const e = document.elementFromPoint(x, y); e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })); return e.getAttribute('aria-label'); };
     new MutationObserver((_, o) => { if (ul.children.length === 3) { o.disconnect(); done(tap()); } }).observe(ul, { childList: true });
     tap(); setTimeout(done, 5000, 'nothing moved');
   }));
   await wait(1000);
   check('a second tap does not complete the item that moved up', under === 'Eggs' && await item(phone, 'Eggs').getAttribute('aria-checked') === 'false' && await row(phone, 1).isVisible(), under);
-  await item(phone, 'Eggs').tap(); await wait(450); await item(phone, 'Bread').tap(); await wait(450);
+  await wait(400); const [eggs, bread] = [await item(phone, 'Eggs').boundingBox(), await item(phone, 'Bread').boundingBox()];
+  for (const b of [eggs, bread]) { await phone.touchscreen.tap(b.x + 90, b.y + b.height / 2); await wait(450); } // at a person's speed, without the pause of unhurried()
   check('while someone taps down the list, nothing moves', await phone.locator('ul[aria-label="To get"] li').count() === 3);
   await ok('and then they all move together', () => row(phone, 3).waitFor());
   await shot(phone, '9-completed-hidden-phone-light');

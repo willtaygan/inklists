@@ -1,10 +1,10 @@
 // The everyday jobs, each from start to finish by the words on the screen alone, the way someone new would find them.
 import { mkdirSync } from 'node:fs';
 import { webkit, chromium, devices } from 'playwright';
-import { startServer, admin, inviteOf, check, finish, root } from './lib.mjs';
+import { startServer, admin, inviteOf, check, finish, root, unhurried } from './lib.mjs';
 
 const s = await startServer(), errors = [], asked = [], shots = `${root}/test-results`; mkdirSync(shots, { recursive: true });
-const [safari, edge] = await Promise.all([webkit.launch(), chromium.launch({ channel: 'msedge' })]).catch(async e => { await s.stop(); throw e; });
+const [safari, edge] = await Promise.all([webkit.launch().then(unhurried), chromium.launch({ channel: 'msedge' }).then(unhurried)]).catch(async e => { await s.stop(); throw e; });
 let yes = true;
 const iphone = { ...devices['iPhone 15'], colorScheme: 'light' };
 const open = async (browser, url, options) => {
