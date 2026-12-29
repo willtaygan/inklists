@@ -1,5 +1,7 @@
 package org.inklists.app
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import android.graphics.Bitmap
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -117,6 +119,10 @@ class JourneyTest {
         settle(); val taps = listOf("Save", "Just me").map { phone.onNode(hasText(it) and hasClickAction()).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action!! }
         phone.runOnUiThread { taps.forEach { it() } }; see("Saved. Shared with: Everyone.") // a choice changed while it is being saved
         see("Archive list"); phone.onNodeWithText("Chosen people").assertDoesNotExist()
+        // Left while it is being saved: it is saved all the same, and this phone hears of it.
+        val app = phone.activity.application as InkLists; val groceries = app.store.view.value.lists.values.first { it.name == "Groceries" }.id
+        phone.runOnUiThread { val page = kotlinx.coroutines.MainScope(); page.launch(kotlinx.coroutines.Dispatchers.Main.immediate) { app.share(groceries, kotlinx.serialization.json.JsonPrimitive("me")) }; page.cancel() }
+        see("Just me"); phone.runOnUiThread { kotlinx.coroutines.MainScope().launch { app.share(groceries, kotlinx.serialization.json.JsonPrimitive("everyone")) } }; see("Everyone")
         // Without an answer nobody knows whether it was saved, so leaving does not claim that nothing changed.
         press("Shared with"); see("Also people who join later."); press("Just me"); signal(false); press("Save"); see("There is no connection"); back(); see("Leave now? The change may already be saved."); press("Leave"); see("Archive list")
         back(); see("Offline. Showing what this phone last saw."); signal(true); Thread.sleep(3000)

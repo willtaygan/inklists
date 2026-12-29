@@ -374,7 +374,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         ask {
             sent = true
             app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
-            nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(with)[0]}."
+            nav.backFrom(here); app.notice = "Saved. Shared with: ${SHARED.getValue(app.store.view.value.lists[id]?.shared ?: "me")[0]}." // as the server has it: a chosen person may be gone by now
         }
     }
     val unsaved = if (sent) "Leave now? The change may already be saved. The end of the list shows who sees it." else if (s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })) "Leave without saving? Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts

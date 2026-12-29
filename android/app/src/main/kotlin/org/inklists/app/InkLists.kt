@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -166,7 +167,8 @@ class InkLists : Application() {
         if (problem.isNotEmpty()) throw Refused(0, "no_answer", if (problem == OFFLINE) NO_SIGNAL else "$problem. Try again later.")
         return asking { server, token -> api.sharing(server, token, list) }
     }
-    suspend fun share(list: String, with: JsonElement) { asking { server, token -> api.share(server, token, list, with) }; syncNow() }
+    /** Goes on if the person leaves the page meanwhile: the server may do it all the same, and then this phone has to hear of it. */
+    suspend fun share(list: String, with: JsonElement) = scope.async { asking { server, token -> api.share(server, token, list, with) }; syncNow() }.await()
     private suspend fun <T> asking(call: suspend (String, String) -> T): T {
         val meta = store.view.value.meta
         if (!meta.signedIn) throw Refused(401, "signed_out", "You were signed out of InkLists.")
