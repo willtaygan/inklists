@@ -125,7 +125,7 @@ function patch(ul, rows, make, update) {
 const byAge = (a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1);
 function show(title, ...parts) {
   document.title = title ? `${title} – InkLists` : 'InkLists';
-  screen.replaceChildren(...parts);
+  screen.replaceChildren(...parts.filter(p => p));
 }
 const back = (to = '#/', label = 'All lists') => h('button', { class: 'link', onclick: () => { location.hash = to; } }, label);
 

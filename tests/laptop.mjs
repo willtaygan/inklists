@@ -16,6 +16,10 @@ try {
   await page.getByLabel('Add an item').click();
   for (const t of ['Deck screws', 'Wood glue', 'Sandpaper, 120 grit']) { await page.keyboard.type(t); await page.keyboard.press('Enter'); await page.getByRole('checkbox', { name: t }).waitFor(); }
   check('several items can be typed in a row', await page.getByRole('checkbox').count() === 3);
+  await page.getByRole('button', { name: 'Lists' }).click(); await page.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+  const words = await page.locator('main').innerText();
+  check('the Lists page shows no stray words, and no iPhone tip', !/\b(null|undefined|false)\b|Home Screen/.test(words), words);
+  await page.getByRole('button', { name: 'Hardware store' }).click();
   await page.getByRole('checkbox', { name: 'Wood glue' }).focus(); await page.keyboard.press('Space');
   await page.locator('ul[aria-label=Ticked] [aria-label="Wood glue"]').waitFor(); check('Space ticks', true);
   await page.getByRole('button', { name: 'Edit Deck screws' }).focus(); await page.keyboard.press('Enter');
