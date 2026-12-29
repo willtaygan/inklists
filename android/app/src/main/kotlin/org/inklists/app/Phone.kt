@@ -79,18 +79,18 @@ class SqliteStorage(context: Context, name: String = "inklists.db") : Storage {
             helper.close()
             if (!aside.exists()) { File("$file-journal").renameTo(File("$aside-journal")); check(file.renameTo(aside)) } else SQLiteDatabase.deleteDatabase(file)
         }
-        var meta = Meta(); val edits = mutableListOf<Kept>(); var whole = false
+        var meta = Meta(); val edits = mutableListOf<Pair<Long, Kept>>(); var whole = false
         withContext(Dispatchers.IO) {
             try {
                 SQLiteDatabase.openDatabase(aside.path, null, SQLiteDatabase.OPEN_READWRITE, {}).use { db ->
                     db.all("meta", Meta.serializer()).firstOrNull()?.let { meta = it.second }
-                    db.rawQuery("SELECT row FROM waiting ORDER BY rowid", null).use { c -> while (c.moveToNext()) edits += json.decodeFromString(Kept.serializer(), c.getString(0)) }
+                    db.rawQuery("SELECT id, row FROM waiting ORDER BY rowid", null).use { c -> while (c.moveToNext()) edits += c.getLong(0) to json.decodeFromString(Kept.serializer(), c.getString(1)) }
                     whole = meta.me != null || edits.isEmpty()
                 }
             } catch (_: android.database.SQLException) {} catch (_: IllegalArgumentException) {}
         }
         tx(mending = true) {
-            for (e in edits) put("waiting", null, Kept.serializer(), e.noBase())
+            for ((id, e) in edits) put("waiting", id, Kept.serializer(), e.noBase()) // the same numbers: a sync under way goes by them
             meta(meta.copy(epoch = "", cursor = 0))
         }
         if (!whole) lost = true

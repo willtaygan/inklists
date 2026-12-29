@@ -41,6 +41,13 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
   const has = async (text, want) => { const i = (await items()).filter(x => x.text === text); return i.length === 1 && Object.entries(want).every(([k, v]) => i[0][k] === v); };
   const add = async (list, ...texts) => { let n = Date.now() - 1000; await send(texts.map(text => ({ target: id(), create: true, list, set: { text }, made_at: n++ }))); };
 
+  // The step runs offline until it says it is ready; then the signal comes back.
+  const whileTheSignalReturns = async (name) => {
+    await adb('shell', 'run-as', APP, 'rm', '-f', 'files/ready');
+    const back = async () => { for (let i = 0; i < 80; i++) { if (await adb('shell', 'run-as', APP, 'ls', 'files/ready').then(s => /ready$/m.test(s) && !/No such/.test(s), () => false)) return signal(true); await wait(300); } };
+    await Promise.all([step(name), back()]);
+  };
+
   await Promise.all([adb('install', '-r', '-t', join(here, 'app/build/outputs/apk/debug/app-debug.apk')), adb('install', '-r', '-t', join(here, 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'))]);
   await adb('shell', 'pm', 'clear', APP);
   await signal(true);
@@ -59,11 +66,11 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     await step('step4_stillThereAfterARestart');
     ok('server: has not heard of the offline edits', !await has('Batteries', {}) && await has('Eggs', { done: false }));
     await add(list, 'Coffee');
-    await adb('shell', 'run-as', APP, 'rm', '-f', 'files/ready');
-    const five = step('step5_sentWhenTheSignalReturns');
-    const back = (async () => { for (let i = 0; i < 80; i++) { if (await adb('shell', 'run-as', APP, 'ls', 'files/ready').then(s => /ready$/m.test(s) && !/No such/.test(s), () => false)) return signal(true); await wait(300); } })();
-    await Promise.all([five, back]);
+    await whileTheSignalReturns('step5_sentWhenTheSignalReturns');
     ok('server: the offline edits arrived once', await has('Batteries', { deleted: false }) && await has('Eggs', { done: true }));
+    await signal(false);
+    await add(list, 'Tea');
+    await whileTheSignalReturns('step5b_freshWhenTheSignalReturns');
     await signal(false);
     await step('step6_offlineOnceMore');
     const devices = (await call(server, 'devices', {}, tokens.A)).devices.filter(d => d.person === 'A' && !d.this_device);

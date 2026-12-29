@@ -97,6 +97,12 @@ class JourneyTest {
         File(phone.activity.filesDir, "ready").writeText("1")
         phone.waitUntil(60_000) { waiting() == 0 }; gone("Offline"); see("Batteries"); see("Coffee")
     }
+    /** Nothing waits to be sent, so only the signal itself can set off the next try. */
+    @Test fun step5b_freshWhenTheSignalReturns() {
+        see("Offline"); assertEquals(0, waiting()); press("Groceries")
+        File(phone.activity.filesDir, "ready").writeText("1")
+        phone.waitUntil(60_000) { phone.onAllNodes(hasText("Tea")).fetchSemanticsNodes().isNotEmpty() }; gone("Offline")
+    }
     @Test fun step6_offlineOnceMore() { see("Offline"); press("Groceries"); addItems("Candles"); see("1 change will be sent later") }
     @Test fun step7_signedOutByTheServer() {
         see("You were signed out"); see("1 change by A not sent yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")

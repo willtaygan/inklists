@@ -175,7 +175,7 @@ fun ListPage(app: InkLists, view: View, nav: Nav, id: String) {
     val list = view.lists[id] ?: return Page("InkLists", onBack = nav::back) { Status(app, view); Words("This list is not on this phone.") }
     val (ticked, open) = remember(view) { view.items.values.filter { it.list == id && !it.deleted }.sortedWith(byAge).partition { it.done } }
     Page(list.name, onBack = nav::back, action = "Options" to { nav.open("options/$id") }, scroll = false, buttons = {
-        OtherButton(if (app.refreshing) "Wait…" else "Refresh", app::refresh)
+        OtherButton(if (app.refreshing) "Loading…" else "Refresh", app::refresh)
         // Keeps its place when there is nothing to undo, so the other two never move.
         if (app.undo?.first == id) OtherButton("Undo", app::undoLast) else Spacer(Modifier.weight(1f))
         MainButton("Add") { nav.open("add/$id") }
@@ -252,7 +252,7 @@ fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
         Notice(app.notice)
         BigRow("Rename") { nav.open("rename/$id") }
         BigRow("Removed items") { nav.open("removed/$id") }
-        BigRow(if (list.archived) "Bring back from archive" else "Archive") {
+        BigRow(if (list.archived) "Bring back from archive" else "Archive", opens = false) {
             app.edit(null, listOf(Change("list", id, mapOf("archived" to JsonPrimitive(!list.archived)))), after = nav::home)
         }
     }
@@ -262,7 +262,7 @@ fun OptionsPage(app: InkLists, view: View, nav: Nav, id: String) {
 fun RemovedPage(app: InkLists, view: View, nav: Nav, id: String) {
     val rows = remember(view) { val since = System.currentTimeMillis() - KEEP_REMOVED_MS; view.items.values.filter { it.list == id && it.deleted && (it.deletedAt ?: 0) > since }.sortedByDescending { it.deletedAt } }
     Page("Removed items", onBack = nav::back, scroll = false) {
-        Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.")
+        Box(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), Alignment.CenterStart) { Words(if (rows.isEmpty()) "Nothing was removed in the last 30 days." else "Kept for 30 days.") }
         Rows(rows.map { it.id }) {
             items(rows) { i ->
                 Row(Modifier.fillMaxWidth().lineBelow().height(rowHeight()), verticalAlignment = Alignment.CenterVertically) {

@@ -47,11 +47,12 @@ class StorageTest {
     private val meta = Meta("e", 9, Person("p", "Ann"), "https://x.example", "locked")
 
     @Test fun savesUnsentEditsFromADamagedFile() = runBlocking {
-        SqliteStorage(context, name).apply { add(listOf(edit(1), edit(2))); commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, emptyList(), meta, false); close() }
+        SqliteStorage(context, name).apply { add(listOf(edit(0), edit(1), edit(2))); commit(false, emptyList(), List(800) { ItemRow("i$it", "l", "Eggs ".repeat(20)) }, listOf(1), meta, false); close() }
         damage(from = 15 * 4096L)
         val s = SqliteStorage(context, name); val r = s.read()
         assertEquals("starts again from nothing, still signed in", meta.copy(epoch = "", cursor = 0), r.meta); assertTrue(r.items.isEmpty())
         assertEquals(listOf(edit(1, base = 0), edit(2, base = 0)), r.waiting.map { it.kept }); assertFalse(s.lost)
+        assertEquals("keep their numbers", listOf(2L, 3L), r.waiting.map { it.key })
         s.add(listOf(edit(3))); assertEquals(3, s.read().waiting.size); s.close()
         assertFalse(java.io.File("${context.getDatabasePath(name)}-damaged").exists())
     }

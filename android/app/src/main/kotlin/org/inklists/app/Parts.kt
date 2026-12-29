@@ -36,17 +36,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,7 +50,6 @@ import androidx.compose.ui.unit.sp
 import com.mudita.mmd.R
 import com.mudita.mmd.components.buttons.ButtonMMD
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.lazy.LazyColumnMMD
 import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldDefaultsMMD
@@ -91,19 +86,20 @@ fun Page(
     TopAppBarMMD(
         title = { TextMMD(title, Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
-            if (onBack != null) TextMMD("←", Modifier.clickable(onClickLabel = "Back", role = Role.Button, onClick = onBack)
-                .clearAndSetSemantics { contentDescription = "Back"; role = Role.Button; onClick { onBack(); true } }.padding(horizontal = 12.dp, vertical = 10.dp), fontSize = 24.sp)
+            if (onBack != null) Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = onBack).semantics { contentDescription = "Back" }, Alignment.Center) {
+                Icon(painterResource(org.inklists.app.R.drawable.back), null, Modifier.size(28.dp))
+            }
         },
         actions = {
-            if (action != null) TextMMD(action.first, Modifier.clickable(role = Role.Button, onClick = action.second).padding(horizontal = 12.dp, vertical = 14.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            if (action != null) Press(action.first, onClick = action.second)
         },
         windowInsets = WindowInsets(0),
         showDivider = false, // the kit draws it 1 dp thin, not the 3 dp of its own guidelines
     )
-    HorizontalDividerMMD(thickness = EDGE)
+    Line(EDGE)
     if (scroll) Scrolling(Modifier.weight(1f).fillMaxWidth(), error, content) else Column(Modifier.weight(1f).fillMaxWidth(), content = content)
     if (buttons != null) {
-        HorizontalDividerMMD(thickness = EDGE)
+        Line(EDGE)
         Row(Modifier.fillMaxWidth().padding(horizontal = SIDE, vertical = 5.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically, buttons)
     }
 }
@@ -198,10 +194,14 @@ fun Words(text: String, bold: Boolean = false, small: Boolean = false) = TextMMD
 @Composable
 fun Notice(text: String, below: Boolean = false) {
     if (text.isEmpty()) return
-    if (below) HorizontalDividerMMD(thickness = ROW_LINE)
+    if (below) Line(ROW_LINE)
     TextMMD(text, Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = SIDE, vertical = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-    if (!below) HorizontalDividerMMD(thickness = ROW_LINE)
+    if (!below) Line(ROW_LINE)
 }
+
+/** In whole dots, because half a dot would be grey. */
+@Composable
+private fun Line(thick: Dp) = Spacer(Modifier.fillMaxWidth().height(with(LocalDensity.current) { thick.roundToPx().toDp() }).background(Color.Black))
 
 /** The one line between rows: thin, solid and black. */
 val ROW_LINE = 1.dp
@@ -210,21 +210,24 @@ fun Modifier.lineBelow() = drawBehind {
     drawRect(Color.Black, Offset(0f, size.height - h), Size(size.width, h))
 }
 
-/** A whole row to press, with something small on the right. */
+/** A whole row to press, with something small on the right. [opens] a page, or does something at once. */
 @Composable
-fun BigRow(text: String, right: String = "", onClick: () -> Unit) = Row(
+fun BigRow(text: String, right: String = "", opens: Boolean = true, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).lineBelow().height(rowHeight()).padding(horizontal = SIDE),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     TextMMD(text, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     if (right.isNotEmpty()) TextMMD(right, fontSize = 16.sp, maxLines = 1)
+    if (opens) Icon(painterResource(org.inklists.app.R.drawable.opens), null, Modifier.size(20.dp))
 }
 
-/** Words to press. */
+/** A small button: the outline is small, the part that can be pressed is not. */
 @Composable
-fun Press(label: String, says: String = label, onClick: () -> Unit) = TextMMD(label,
-    Modifier.clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.padding(horizontal = SIDE, vertical = 13.dp),
-    fontSize = 16.sp, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline)
+fun Press(label: String, says: String = label, onClick: () -> Unit) = Box(
+    Modifier.clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = says }.heightIn(min = 48.dp).padding(horizontal = 12.dp), Alignment.Center,
+) {
+    TextMMD(label, Modifier.border(LINE, Color.Black, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 5.dp), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+}
 
 @Composable
 fun NewLabel() = TextMMD("New", Modifier.border(LINE, Color.Black, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 14.sp, fontWeight = FontWeight.Bold)

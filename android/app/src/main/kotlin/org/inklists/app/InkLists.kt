@@ -50,6 +50,8 @@ class InkLists : Application() {
     private val editing = Mutex()
     private var visible = false
     private var retry: Job? = null
+    /** A network arrived since the last sync began. */
+    private var signal = false
 
     override fun onCreate() {
         super.onCreate()
@@ -57,7 +59,7 @@ class InkLists : Application() {
         store = Store(storage, phoneClock(this)) { meta, request -> api.sync(meta.server, token(meta), request) }
         open()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) { scope.launch { if (visible && problem.isNotEmpty()) sync() } }
+            override fun onAvailable(network: Network) { scope.launch { signal = true; if (visible && problem.isNotEmpty()) sync() } }
         })
     }
 
@@ -88,7 +90,7 @@ class InkLists : Application() {
     fun hidden() { visible = false; retry?.cancel() }
 
     private suspend fun syncNow() {
-        retry?.cancel()
+        retry?.cancel(); signal = false
         if (!store.view.value.meta.signedIn) { refreshing = false; return }
         val seen = mutableSetOf<String>(); val heard = Heard()
         try {
@@ -112,7 +114,9 @@ class InkLists : Application() {
         }
         if (heard.undoLeftOut) notice = "$notice $LEFT_ALONE".trim()
         if (store.view.value.meta.signedIn) for (id in seen) news[id] = Unit
-        if (problem.isNotEmpty() && visible && store.view.value.waiting > 0) retry = scope.launch { delay(RETRY_MS); sync() }
+        if (problem.isEmpty() || !visible) return
+        if (signal) sync() // this try was on the old network
+        else if (store.view.value.waiting > 0) retry = scope.launch { delay(RETRY_MS); sync() }
     }
 
     private fun forgetSession(why: String) { undo = null; news.clear(); problem = ""; notice = why }
@@ -146,11 +150,11 @@ class InkLists : Application() {
         val server = serverAddress(address, BuildConfig.DEBUG)
         server to api.login(server, name.trim(), password)
     }
-    suspend fun checkInvite(link: String): Pair<Invite, String> { val i = inviteLink(link, BuildConfig.DEBUG); return i to api.checkInvite(i) }
-    suspend fun acceptInvite(invite: Invite, password: String): String? = entering {
-        try { invite.server to api.acceptInvite(invite, password) } catch (e: Refused) {
-            throw if (e.error == "invite_expired") Refused(e.status, e.error, "${e.message} If you have just chosen a password, sign in with it.") else e
-        }
+    suspend fun checkInvite(link: String): Pair<Invite, String> { val i = inviteLink(link, BuildConfig.DEBUG); return i to invited { api.checkInvite(i) } }
+    suspend fun acceptInvite(invite: Invite, password: String): String? = entering { invite.server to invited { api.acceptInvite(invite, password) } }
+    /** The reply to choosing a password can be lost; then the invite is used up, and the password works. */
+    private suspend fun <T> invited(call: suspend () -> T): T = try { call() } catch (e: Refused) {
+        throw if (e.error == "invite_expired") Refused(e.status, e.error, "${e.message} If you have just chosen a password, sign in with it.") else e
     }
     private suspend fun entering(call: suspend () -> Pair<String, SignedIn>): String? = trying {
         // Tried before an invite is used up for nothing. A damaged key would block signing in for good, so make a new one.
