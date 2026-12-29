@@ -86,7 +86,8 @@ try {
   await job('Settings without an answer still say why after asking to sign out', async () => {
     await p.route('**/api/v1/devices', r => r.abort()); await p.reload(); await p.getByRole('button', { name: 'Try again' }).waitFor();
     await p.route('**/api/v1/logout', r => r.abort()); await press(p, 'Sign out of this device');
-    await p.getByText('There is no connection. Try again when you have a signal.').nth(1).waitFor(); // once for each
+    await p.getByText('There is no connection. Try again when you have a signal.').nth(1).waitFor();
+    must(await p.getByText('There is no connection. Try again when you have a signal.').count() === 2, 'it does not say why once for each');
     await p.unroute('**/api/v1/devices'); await p.unroute('**/api/v1/logout');
   });
   await job('what is pasted or typed is never cut off without a word', async () => {

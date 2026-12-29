@@ -5,8 +5,10 @@
 set -euo pipefail
 fail() { echo "rollback: $*" >&2; exit 1; }
 (( EUID == 0 )) || fail 'run with sudo.'
-exec 9>/run/lock/inklists-install.lock
-flock -n 9 || fail 'an upgrade is running.'
+if [[ -z ${INKLISTS_LOCKED:-} ]]; then # back-to-0.9.sh holds it already
+    exec 9>/run/lock/inklists-install.lock
+    flock -n 9 || fail 'an upgrade is running.'
+fi
 now=$(readlink /srv/inklists/current); to=$(cat /srv/inklists/previous 2>/dev/null) || fail 'there is no earlier release.'
 [[ -d $to && $to == /srv/inklists/releases/* && $to != "$now" ]] || fail 'there is no earlier release.'
 [[ $(INKLISTS_CODE=$to bash "$now/deploy/inklists-admin" version) == current ]] \

@@ -9,7 +9,8 @@ cd /
 now=$(readlink /srv/inklists/current); to=$(cat /srv/inklists/previous 2>/dev/null) || fail 'there is no earlier release.'
 newest() { basename "$(printf '%s\n' "$1"/migrations/*.sql | sort | tail -1)"; }
 [[ $(newest "$now") == 002_can_invite.sql && $(newest "$to") == 001_core.sql ]] || fail 'this only goes from 0.10 back to 0.9; nothing was changed.'
-flock -n /run/lock/inklists-install.lock true || fail 'an upgrade is running; nothing was changed.'
+exec 9>/run/lock/inklists-install.lock
+flock -n 9 || fail 'an upgrade is running; nothing was changed.'
 copy=/var/lib/inklists/private/before-going-back-$(date +%F-%H%M%S).sqlite
 trap '' HUP INT TERM
 runuser -u inklists -- php -r '
@@ -22,6 +23,6 @@ runuser -u inklists -- php -r '
     $d->exec("BEGIN IMMEDIATE");
     foreach (["ALTER TABLE people DROP COLUMN can_invite", "ALTER TABLE invites DROP COLUMN made_by", "DELETE FROM schema_meta WHERE version = 2", "PRAGMA user_version = 1"] as $q) $d->exec($q);
     $d->exec("COMMIT");' "$copy" || fail 'the database could not be changed; nothing was changed.'
-bash "$now/deploy/rollback.sh" && { echo 'Everything in the lists was kept.'; [[ ! -e $copy ]] || echo "A copy from just before is $copy. Only 0.10 can restore it."; exit 0; }
+INKLISTS_LOCKED=1 bash "$now/deploy/rollback.sh" && { echo 'Everything in the lists was kept.'; [[ ! -e $copy ]] || echo "A copy from just before is $copy. Only 0.10 can restore it."; exit 0; }
 bash "$now/deploy/inklists-admin" migrate >/dev/null && fail 'going back did not work, so 0.10 is still running, with all lists. Who may invite has to be set again.'
 fail "going back did not work and 0.10 cannot open the lists. They are safe. Run this again, or: sudo inklists-admin migrate"
