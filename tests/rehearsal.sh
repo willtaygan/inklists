@@ -6,11 +6,15 @@ P=0; F=0
 ok() { if [[ $2 == 1 ]]; then P=$((P+1)); echo "PASS  $1"; else F=$((F+1)); echo "FAIL  $1  ${3:-}"; fi; }
 t() { local n=$1; shift; if "$@" >/tmp/o 2>&1; then ok "$n" 1; else ok "$n" 0 "$(tail -5 /tmp/o)"; fi; }
 no() { local n=$1 want=$2; shift 2; if "$@" >/tmp/o 2>&1; then ok "$n" 0 'it was allowed'; elif grep -qF -- "$want" /tmp/o; then ok "$n" 1; else ok "$n" 0 "$(tail -5 /tmp/o)"; fi; }
-field() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)" 2>&1 | tail -1; }
+# When a reply is not what was expected, say what it was and what Caddy thought of it.
+field() { python3 -c "import json,subprocess,sys
+raw = sys.stdin.read()
+try: print(json.loads(raw)$1)
+except Exception as e: print(repr(e), repr(raw[:200]), subprocess.run('tail -1 /tmp/curl; journalctl -u caddy -o cat --no-pager --since -30s | grep error | tail -1', shell=True, capture_output=True, text=True).stdout)"; }
 same() { ok "$1" $([[ $2 == "$3" ]] && echo 1 || echo 0) "got '$2' wanted '$3'"; }
 site=https://lists.home.test; cf=/etc/caddy/Caddyfile
 h() { sha256sum "$1" | cut -d' ' -f1; }
-post() { curl -sk --max-time 20 "$site/api/v1/$1" -H 'Content-Type: application/json' ${3:+-H "Authorization: Bearer $3"} -d "$2"; }
+post() { curl -sk --max-time 20 -w '%{stderr}%{http_code} after %{time_total} s %{errormsg}\n' "$site/api/v1/$1" -H 'Content-Type: application/json' ${3:+-H "Authorization: Bearer $3"} -d "$2" 2>/tmp/curl; }
 now() { date +%s%3N; }
 item() { echo "{\"id\":\"op-$1-0000\",\"type\":\"item\",\"target\":\"item-$1-0000\",\"list\":\"list-0000\",\"create\":true,\"set\":{\"text\":\"$1\"},\"made_at\":$(now),\"base\":0}"; }
 count() { post sync '{}' "$T" | field "['items'].__len__()"; }
