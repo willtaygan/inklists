@@ -115,7 +115,7 @@ try {
   const open = async (browser, name, options) => {
     const p = await (await browser.newContext({ baseURL: s.url, ...options })).newPage();
     p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
-    await p.goto('/'); await p.getByLabel('Your name').fill(name); await p.getByLabel('Password', { exact: true }).fill(`${name}-password`);
+    await p.goto('/'); await p.getByLabel('Username', { exact: true }).fill(name); await p.getByLabel('Password', { exact: true }).fill(`${name}-password`);
     await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
     return p;
   };
@@ -160,7 +160,7 @@ try {
   await ok('someone who cannot invite is told whom to ask', () => his.getByText('Ask the person who runs your family’s InkLists to invite them.').waitFor());
   check('and gets no Invite button', await his.getByRole('button', { name: 'Invite someone' }).count() === 0);
   await his.goto('/#/settings'); await his.getByRole('heading', { name: 'Signed-in devices' }).waitFor();
-  check('nor an invite box', await his.getByLabel('Name of someone to invite').count() === 0);
+  check('nor an invite box', await his.getByLabel('Username for someone new').count() === 0);
   let failed = 0; await his.route('**/api/v1/devices', r => failed++ ? r.continue() : r.abort());
   await mine.goto('/#/settings'); await go(mine, 'Manage Ben');
   await ok('the admin sees that Ben cannot invite', () => mine.getByRole('button', { name: /^Can invite other people: No/ }).waitFor());
@@ -168,27 +168,27 @@ try {
   await go(mine, /^Can invite other people: No/);
   await ok('allows it, and is told so', () => mine.getByText('Ben can now invite other people, in Settings.').waitFor());
   await go(mine, 'Manage Ben'); await ok('and the menu says Yes', () => mine.getByRole('button', { name: /^Can invite other people: Yes/ }).waitFor()); await go(mine, 'Close');
-  await ok('the invite box comes up in the Settings Ben has open', () => his.getByLabel('Name of someone to invite').waitFor({ timeout: 10000 }));
+  await ok('the invite box comes up in the Settings Ben has open', () => his.getByLabel('Username for someone new').waitFor({ timeout: 10000 }));
   check('it is asked for again if that fails', failed > 1);
   await call(s, 'people/can-invite', { id: who.Ben, on: false }, tokens.Ann);
-  await ok('and goes when it is taken back', () => his.getByLabel('Name of someone to invite').waitFor({ state: 'detached', timeout: 10000 }));
-  await call(s, 'people/can-invite', { id: who.Ben, on: true }, tokens.Ann); await his.getByLabel('Name of someone to invite').waitFor({ timeout: 10000 });
-  await his.getByLabel('Name of someone to invite').fill('Half a na'); for (const _ of [1, 2]) await his.waitForResponse(r => r.url().endsWith('/sync'));
-  check('what is typed there stays', await his.getByLabel('Name of someone to invite').inputValue() === 'Half a na');
+  await ok('and goes when it is taken back', () => his.getByLabel('Username for someone new').waitFor({ state: 'detached', timeout: 10000 }));
+  await call(s, 'people/can-invite', { id: who.Ben, on: true }, tokens.Ann); await his.getByLabel('Username for someone new').waitFor({ timeout: 10000 });
+  await his.getByLabel('Username for someone new').fill('Half a na'); for (const _ of [1, 2]) await his.waitForResponse(r => r.url().endsWith('/sync'));
+  check('what is typed there stays', await his.getByLabel('Username for someone new').inputValue() === 'Half a na');
   await his.goto('/#/'); await go(his, /^Shed/); await sharing(his); await go(his, 'Invite someone');
-  await ok('Ben gets the invite box from the sharing page', () => his.getByLabel('Name of someone to invite').waitFor());
+  await ok('Ben gets the invite box from the sharing page', () => his.getByLabel('Username for someone new').waitFor());
   check('and nothing else of the admin’s', await his.getByRole('button', { name: /^Manage/ }).count() === 0 && await his.getByRole('heading', { name: 'People' }).count() === 0);
   await both4(his, '14-invite-box-laptop');
-  await his.getByLabel('Name of someone to invite').fill('Cat'); await call(s, 'people/remove', { id: who.Cat }, tokens.Ann); await his.getByRole('button', { name: 'Invite', exact: true }).click();
-  await ok('a removed person’s name is refused in words, and stays typed in', async () => { await his.getByText('Someone with that name was removed.').waitFor(); must(await his.getByLabel('Name of someone to invite').inputValue() === 'Cat'); });
-  await his.getByLabel('Name of someone to invite').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
+  await his.getByLabel('Username for someone new').fill('Cat'); await call(s, 'people/remove', { id: who.Cat }, tokens.Ann); await his.getByRole('button', { name: 'Invite', exact: true }).click();
+  await ok('a removed person’s name is refused in words, and stays typed in', async () => { await his.getByText('Someone with that username was removed.').waitFor(); must(await his.getByLabel('Username for someone new').inputValue() === 'Cat'); });
+  await his.getByLabel('Username for someone new').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
   await ok('a new person gets an invite link', () => his.getByRole('heading', { name: 'Invite for Fay' }).waitFor());
-  check('and Ben is told how to get it again', (await his.locator('dialog').innerText()).includes('invite the same name again for a new link'));
+  check('and Ben is told how to get it again', (await his.locator('dialog').innerText()).includes('invite the same username again for a new link'));
   await both4(his, '15-invite-laptop');
   check('the link is Fay’s', (await call(s, 'invite/check', { invite: inviteOf(await his.locator('dialog code').innerText()) })).name === 'Fay');
   const link = async () => inviteOf(await his.locator('dialog code').innerText()), lost = await link();
   await his.mouse.click(5, 5); await his.locator('dialog').waitFor({ state: 'hidden' }); await his.waitForTimeout(700); // a stray click beside it
-  await his.getByLabel('Name of someone to invite').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
+  await his.getByLabel('Username for someone new').fill('Fay'); await his.getByRole('button', { name: 'Invite', exact: true }).click();
   await ok('after a stray click the same name gives a new link', async () => { await his.getByRole('heading', { name: 'Invite for Fay' }).waitFor(); must(await link() !== lost && (await call(s, 'invite/check', { invite: await link() })).name === 'Fay'); });
   await go(his, 'Close');
   check('no screen reported an error', errors.length === 0, errors);

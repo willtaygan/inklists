@@ -219,14 +219,14 @@ fun Modifier.lineBelow() = drawBehind {
     drawRect(Color.Black, Offset(0f, size.height - h), Size(size.width, h))
 }
 
-/** A whole row to press, with something small on the right or, in a menu, a line [about] what it does. [opens] a page, or does something at once; very large words need the room of the arrow. */
+/** A whole row to press, with something small on the [right] (read aloud as [rightSays]) or, in a menu, a line [about] what it does. [opens] a page, or does something at once; very large words need the room of the arrow. */
 @Composable
-fun BigRow(text: String, right: String = "", about: String = "", opens: Boolean = true, onClick: () -> Unit) = Row(
+fun BigRow(text: String, right: String = "", about: String = "", opens: Boolean = true, rightSays: String = right, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).lineBelow().then(if (about.isEmpty()) Modifier.height(rowHeight()) else Modifier.heightIn(min = rowHeight())).padding(horizontal = SIDE),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     TwoLines(text, about, Modifier.weight(1f))
-    if (right.isNotEmpty()) TextMMD(right, fontSize = 16.sp, maxLines = 1)
+    if (right.isNotEmpty()) TextMMD(right, Modifier.semantics { contentDescription = rightSays }, fontSize = 16.sp, maxLines = 1)
     if (opens && LocalDensity.current.fontScale < 1.6f) Icon(painterResource(org.inklists.app.R.drawable.opens), null, Modifier.size(20.dp))
 }
 

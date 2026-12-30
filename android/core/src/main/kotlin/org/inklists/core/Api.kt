@@ -23,6 +23,8 @@ class Refused(val status: Int, val error: String, override val message: String) 
 }
 
 class SignedIn(val token: String, val person: Person)
+/** [name] as the server keeps it: it may differ from what was typed when they were invited before. */
+class Invited(val name: String, val invite: Invite)
 
 /** Far more than any household's lists. Something that sends more is not InkLists, and must not fill the phone's memory. */
 private const val MAX_REPLY = 8_000_000
@@ -56,6 +58,12 @@ class Api(private val device: String, private val timeoutMs: Int = 15_000) {
 
     /** [with]: "me", "everyone", or the ids of the people chosen. */
     suspend fun share(server: String, token: String, list: String, with: JsonElement) { call(server, "lists/share", buildJsonObject { put("id", list); put("with", with) }, token) }
+
+    /** Invites someone new. For those who may: see [Person.invites]. */
+    suspend fun invite(server: String, token: String, name: String): Invited {
+        val p = call(server, "people/add", buildJsonObject { put("name", name) }, token)["person"] as? JsonObject ?: throw strange(200)
+        return Invited(text(p, "name"), Invite(server, text(p, "invite")))
+    }
 
     private fun signedIn(r: JsonObject) = SignedIn(text(r, "token"), read { json.decodeFromJsonElement(r.getValue("person")) })
     private fun text(r: JsonObject, key: String) = (r[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw strange(200)

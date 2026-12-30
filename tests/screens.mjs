@@ -62,7 +62,7 @@ try {
   const choose = async (p, name, shot) => {
     await p.getByRole('heading', { name: `Hello, ${name}` }).waitFor();
     let sent = 0; p.on('request', r => { if (r.url().endsWith('/invite/accept')) sent++; });
-    check('the invite page says which name to sign in with', (await p.locator('main').innerText()).includes(`sign in as ${name}`));
+    check('the invite page says which name to sign in with', (await p.locator('main').innerText()).includes(`Your username is ${name}`));
     const [first, second] = [p.getByLabel(/^New password/), p.getByLabel('The same password again')];
     check('password managers are told what the boxes are', await first.getAttribute('autocomplete') === 'new-password' && await second.getAttribute('autocomplete') === 'new-password'
       && await p.locator('input[autocomplete=username]').inputValue() === name);
@@ -82,7 +82,7 @@ try {
   await ok('the Home Screen tip shows, and goes away', async () => { await alex.getByRole('button', { name: 'Got it' }).click(); await gone(alex.getByText('Put InkLists on your Home Screen')); });
 
   await alex.getByRole('button', { name: 'Settings' }).click();
-  await alex.getByLabel('Name of someone to invite').fill('Robin');
+  await alex.getByLabel('Username for someone new').fill('Robin');
   await alex.getByRole('button', { name: 'Invite', exact: true }).click();
   const url = await alex.locator('dialog code').textContent();
   check('the invite link points at this site', url.startsWith(`${s.url}/#invite=`));
@@ -98,6 +98,7 @@ try {
   for (const t of ['Milk', 'Eggs', 'Oat bran']) await add(alex, t);
   await shareNew(s, 'Groceries');
   check('the add box keeps the keyboard up', await alex.getByLabel('Add an item').evaluate(e => e === document.activeElement));
+  await ok('a list shows how many items are open as just the number', async () => { const row = robin.getByRole('button', { name: /Groceries 3 left/ }); await row.waitFor(); if ((await row.locator('.soft').innerText()) !== '3') throw new Error(await row.innerText()); });
   await ok('the list appears on the other phone by itself', () => robin.getByRole('button', { name: /Groceries 3 left/ }).click());
 
   const t0 = Date.now(); await item(robin, 'Milk').click();
@@ -212,25 +213,25 @@ try {
   const left = await robin.evaluate(() => new Promise(r => { const o = indexedDB.open('inklists'); o.onsuccess = () => { const q = o.result.transaction('items').objectStore('items').count(); q.onsuccess = () => r(q.result); }; }));
   check('and the lists are gone from it', left === 0, left);
   await robin.screenshot({ path: `${shots}/6-signin-dark.png` });
-  await robin.getByLabel('Your name').fill('robin'); await robin.getByLabel('Password', { exact: true }).fill('wrong-password');
+  await robin.getByLabel('Username', { exact: true }).fill('robin'); await robin.getByLabel('Password', { exact: true }).fill('wrong-password');
   await ok('the eye on the sign-in page', () => eyes(robin, 'Password', '6-signin-eye-dark'));
   check('signing in has one password box', await robin.locator('.pass').count() === 1);
   await robin.locator('.pass').getByRole('button').click(); await robin.getByRole('button', { name: 'Sign in' }).click();
-  await ok('a wrong password says so', () => robin.getByText('do not match').waitFor());
+  await ok('a wrong password says so', () => robin.getByText('That username and password do not match').waitFor());
   check('and hides the password again', await robin.locator('.pass input[type=password]').count() === 1);
   const wasAsked = async () => { for (let i = 0; !asked.length; i++) { if (i > 80) throw new Error('nothing was asked'); await new Promise(r => setTimeout(r, 100)); } };
   const freshPage = p => p.waitForFunction(() => document.querySelector('[name=name]')?.value === '' && !document.querySelector('[name=name][readonly]'));
-  const signInAs = async who => { await robin.getByLabel('Your name').fill(who); await robin.getByLabel('Password', { exact: true }).fill(`${who}-password`); await robin.getByRole('button', { name: 'Sign in' }).click(); };
+  const signInAs = async who => { await robin.getByLabel('Username', { exact: true }).fill(who); await robin.getByLabel('Password', { exact: true }).fill(`${who}-password`); await robin.getByRole('button', { name: 'Sign in' }).click(); };
   answer = false; asked.length = 0; await signInAs('Alex');
   await ok('signing in as someone else asks before dropping unsent edits', async () => { await wasAsked(); await freshPage(robin); await robin.getByText('Sign in as Robin').waitFor(); check('…and says whose and how many', /^1 change .*Robin/.test(asked.join()), asked); });
   answer = true;
-  await robin.getByLabel('Your name').fill('Robin');
+  await robin.getByLabel('Username', { exact: true }).fill('Robin');
   await robin.getByLabel('Password', { exact: true }).fill('Robin-password'); await robin.getByRole('button', { name: 'Sign in' }).click();
   await ok('signing back in brings the lists back', () => robin.getByRole('button', { name: /Shopping/ }).waitFor());
   await ok('and saying no kept the unsent edit', async () => { await robin.getByRole('button', { name: /Shopping/ }).click(); await item(robin, 'Unsent tea').waitFor(); await robin.locator('#status').waitFor({ state: 'hidden' }); await robin.goto('/#/'); });
   await robin.getByRole('button', { name: 'Settings' }).click();
   await robin.getByText('This device', { exact: true }).waitFor();
-  check('a family member does not see the people page', await robin.getByText('Name of someone to invite').count() === 0 && await robin.getByLabel('Name of someone to invite').count() === 0);
+  check('a family member does not see the people page', await robin.getByText('Username for someone new').count() === 0 && await robin.getByLabel('Username for someone new').count() === 0);
   await robin.getByRole('button', { name: 'Sign out of this device' }).click();
   await ok('signing out works', () => robin.getByRole('button', { name: 'Sign in' }).waitFor());
 
@@ -259,7 +260,7 @@ try {
     await p.getByRole('button', { name: 'Save and open my lists' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
   });
   const guest = await (await browser.newContext({ ...devices['iPhone 15'], baseURL: s.url })).newPage(); guest.setDefaultTimeout(9000);
-  await guest.goto('/'); await guest.getByLabel('Your name').fill('ROBIN'); await guest.getByLabel('Password', { exact: true }).fill('Robin-password');
+  await guest.goto('/'); await guest.getByLabel('Username', { exact: true }).fill('ROBIN'); await guest.getByLabel('Password', { exact: true }).fill('Robin-password');
   await ok('the eye on the sign-in page, light', () => eyes(guest, 'Password', '6-signin-eye-light'));
   await guest.getByRole('button', { name: 'Sign in' }).click();
   await ok('a name in capitals signs in', () => guest.getByRole('heading', { name: 'Lists', exact: true }).waitFor());
@@ -292,7 +293,7 @@ try {
   await second.close();
   await kim.evaluate(() => { window.net = 'ok'; });
   // Faster than any person: a second tap on Sign in within half a second of the first would count as a double tap.
-  const enterAs = async who => { await kim.waitForTimeout(500); await kim.getByLabel('Your name').fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
+  const enterAs = async who => { await kim.waitForTimeout(500); await kim.getByLabel('Username', { exact: true }).fill(who); await kim.getByLabel('Password', { exact: true }).fill(`${who}-password`); await kim.getByRole('button', { name: 'Sign in' }).click(); };
   await enterAs('Kim'); await kim.getByRole('button', { name: /Camping/ }).click(); await item(kim, 'Tent').waitFor();
   await ok('they go as the person who made them', async () => { for (let i = 0; owner() !== '[{"name":"Kim"}]'; i++) if (i > 20) throw new Error(owner()); });
 
@@ -368,10 +369,10 @@ try {
   const secret = 'Max secret list', press = (p, name) => p.getByRole('button', { name }).click();
   await tab1.getByLabel('New list').fill(secret); await tab1.getByLabel('New list').press('Enter'); await tab1.getByRole('heading', { name: secret }).waitFor();
   check('the browser’s own history does not name the list', !(await tab1.title()).includes(secret), await tab1.title());
-  await tab1.goto('/#/settings'); await press(tab1, 'Sign out of this device'); await tab1.getByLabel('Your name').waitFor();
-  const tab2 = await tab1.context().newPage(); tab2.setDefaultTimeout(9000); await tab2.goto('/'); await tab2.getByLabel('Your name').fill('Half typ');
-  await tab1.getByLabel('Your name').fill('Max'); await tab1.getByLabel('Password', { exact: true }).fill('wrong password'); await press(tab1, 'Sign in'); await tab1.locator('.error:not(:empty)').waitFor();
-  check('a failed sign-in in one tab leaves what is typed in the other', await tab2.getByLabel('Your name').inputValue() === 'Half typ');
+  await tab1.goto('/#/settings'); await press(tab1, 'Sign out of this device'); await tab1.getByLabel('Username', { exact: true }).waitFor();
+  const tab2 = await tab1.context().newPage(); tab2.setDefaultTimeout(9000); await tab2.goto('/'); await tab2.getByLabel('Username', { exact: true }).fill('Half typ');
+  await tab1.getByLabel('Username', { exact: true }).fill('Max'); await tab1.getByLabel('Password', { exact: true }).fill('wrong password'); await press(tab1, 'Sign in'); await tab1.locator('.error:not(:empty)').waitFor();
+  check('a failed sign-in in one tab leaves what is typed in the other', await tab2.getByLabel('Username', { exact: true }).inputValue() === 'Half typ');
   await tab1.getByLabel('Password', { exact: true }).fill('Max-password'); await press(tab1, 'Sign in');
   await ok('signing in on one tab opens the lists on the other', () => tab2.getByRole('button', { name: new RegExp(secret) }).waitFor());
   const used = inviteOf(admin(s.db, 'add-person', 'Nia')), choose2 = async (p, invite) => { await p.goto('/#/'); await p.getByRole('heading', { name: 'Lists' }).waitFor(); await p.goto(`/#invite=${invite}`); await p.getByLabel(/^New password/).fill('Nia-password'); await p.getByLabel('The same password again').fill('Nia-password'); };

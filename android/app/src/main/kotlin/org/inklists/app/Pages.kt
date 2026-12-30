@@ -1,5 +1,9 @@
 package org.inklists.app
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.BackHandler
@@ -14,6 +18,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -103,7 +108,7 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
     val agree = remember { Agree() }
     fun go() {
         if (busy) return
-        if (name.isBlank() || password.isEmpty()) { error = Say("Type your name and password."); return }
+        if (name.isBlank() || password.isEmpty()) { error = Say("Type your username and password."); return }
         val ask = agree.ask(view, name, try { serverAddress(address, BuildConfig.DEBUG) } catch (_: BadAddress) { null })
         if (ask != null) { error = Say(ask); return }
         busy = true; error = Say(); app.notice = ""
@@ -112,7 +117,7 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
     Page("Sign in", error = error, buttons = { OtherButton("Use invite") { if (!busy) onInvite() }; MainButton(if (busy) "Signing in…" else "Sign in", ::go) }) {
         Notice(app.notice); Unsent(view)
         Box("Server address", address, { address = it }, type = KeyboardType.Uri)
-        Box("Your name", name, { name = it }, correct = false, capitals = KeyboardCapitalization.Words)
+        Box("Username", name, { name = it }, correct = false, capitals = KeyboardCapitalization.Words)
         Box("Password", password, { password = it }, secret = true, onDone = ::go)
         Words("New here, or forgot your password? Ask for an invite link.", small = true)
     }
@@ -154,7 +159,7 @@ private fun InvitePage(app: InkLists, view: View, onBack: () -> Unit) {
         } else if (again == null) {
             // Whose server gets it: an invite link can come from anyone.
             Box("New password for ${f.first.server.substringAfter("://")}", password, { password = it }, focus = true, secret = true, onDone = ::go)
-            Words("At least 8 characters. You will use it with your name to sign in. Your other devices will be signed out.")
+            Words("At least 8 characters. You will use it with your username, ${f.second}, to sign in. Your other devices will be signed out.")
         } else key("again") {
             Box("The same password again", again ?: "", { again = it }, focus = true, secret = true, onDone = { if (!again.isNullOrEmpty()) go() }) // not the Done of the box before, pressed twice
         }
@@ -171,7 +176,7 @@ fun ListsPage(app: InkLists, view: View, nav: Nav, archived: Boolean) {
         buttons = if (archived) null else ({ OtherButton(if (app.refreshing) "Refreshing…" else "Refresh", app::refresh); MainButton("New list") { nav.open("newlist") } })) {
         if (lists.isEmpty()) Words(if (archived) "No archived lists." else if (view.meta.epoch.isEmpty()) (if (app.problem.isEmpty()) "Getting your lists…" else "Your lists will show here once InkLists can be reached.") else if (more) "No lists here. Look in Archived lists below, or name a new one." else "No lists yet. Make your first one, like “Groceries”.")
         Rows(listOf(lists.map { it.id }, more, app.problem.isEmpty(), app.notice)) {
-            items(lists) { l -> BigRow(l.name, when (val n = left[l.id]) { null -> "Empty"; 0 -> "All done"; else -> "$n left" }) { nav.open("list/${l.id}") } }
+            items(lists) { l -> val n = left[l.id]; val right = when (n) { null -> "Empty"; 0 -> "All done"; else -> "$n" }; BigRow(l.name, right, rightSays = if (right == "$n") "$n left" else right) { nav.open("list/${l.id}") } }
             if (more) item { BigRow("Archived lists") { nav.open("archived") } }
         }
         Status(app, view)
@@ -358,17 +363,19 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
     var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
+    var inviting by rememberSaveable { mutableStateOf(false) } // went to invite someone: ask again who there is
     var sent by rememberSaveable { mutableStateOf(false) } // and no answer yet, so nobody knows whether the server has it
     fun ask(work: suspend () -> Unit) {
         if (busy) return
         busy = true; error = Say()
         scope.launch { try { work() } catch (e: Refused) { error = Say(e.message); if (e.status != 0) sent = false }; busy = false }
     }
-    fun load() = ask { app.sharing(id).let { s -> with = s.shared; chosen = s.people.filter { it.sees }.map { it.id }; now = s } }
-    LaunchedEffect(Unit) { if (now == null) load() }
-    LaunchedEffect(app.problem) { if (now == null && app.problem.isEmpty()) load() } // the signal is back
     val s = now
     val others = s?.people?.filter { it.id != view.meta.me?.id } ?: emptyList()
+    val changed = s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })
+    fun load() = ask { app.sharing(id).let { s -> if (!changed) { with = s.shared; chosen = s.people.filter { it.sees }.map { it.id } }; now = s; inviting = false } } // a choice not saved yet stays
+    LaunchedEffect(Unit) { if (now == null || inviting) load() }
+    LaunchedEffect(app.problem) { if ((now == null || inviting) && app.problem.isEmpty()) load() } // the signal is back
     fun save() {
         val people = others.map { it.id }.filter { it in chosen }
         if (with == "chosen" && people.isEmpty()) { error = Say("Choose at least one person, or Just me."); return }
@@ -378,7 +385,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
             nav.backFrom(here); app.notice = if (heard) "Saved. Shared with: ${SHARED.getValue(app.store.view.value.lists[id]?.shared ?: "me")[0]}." else "Saved." // as the server has it: a chosen person may be gone by now
         }
     }
-    val unsaved = if (sent) "Leave now? The change may already be saved. The end of the list shows who sees it." else if (s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })) "Leave without saving? Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
+    val unsaved = if (sent) "Leave now? The change may already be saved. The end of the list shows who sees it." else if (changed) "Leave without saving? Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
     SideEffect { nav.unsaved = unsaved }
     Page("Shared with", onBack = nav::askBack, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false) null else ({
         OtherButton("Cancel", nav::askBack)
@@ -393,8 +400,8 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
             for (p in s.people) Words(p.name, bold = true)
             return@Page
         }
-        val invite = "To invite someone, open InkLists in a web browser on a computer or another phone."
-        if (others.isEmpty()) Words("Nobody else has been invited yet. " + if (view.meta.me?.invites == true) invite else "Ask the person who runs your family’s InkLists to invite them.")
+        val invites = view.meta.me?.invites == true
+        if (others.isEmpty()) Words("Nobody else has been invited yet." + if (invites) "" else " Ask the person who runs your family’s InkLists to invite them.")
         for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
             Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { if (!busy) with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 RadioButtonMMD(with == value, onClick = null)
@@ -408,7 +415,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
                 TextMMD(p.name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (others.isNotEmpty() && view.meta.me?.invites == true) Words(invite)
+        if (invites) BigRow("Invite someone") { if (!busy) { inviting = true; nav.open("invite") } }
     }
 }
 
@@ -435,10 +442,52 @@ fun SettingsPage(app: InkLists, view: View, nav: Nav) = Page("Settings", onBack 
     Words("Signed in as ${view.meta.me?.name}.", bold = true)
     Words(view.meta.server.substringAfter("://"))
     HorizontalLine()
+    if (view.meta.me?.invites == true) BigRow("Invite someone", about = "Give a new person a link to join.") { nav.open("invite") }
     BigRow("Sign out of this phone") { nav.open("signout") }
-    Words("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone.")
+    Words("To sign out a lost phone, open InkLists in a web browser on a computer or another phone.")
     Words("Version ${BuildConfig.VERSION_NAME}")
     Status(app, view)
+}
+
+/** Someone new joins with a link, which this person sends them. Only the server can make it, so this needs a signal. */
+@Composable
+fun InviteSomeonePage(app: InkLists, view: View, nav: Nav) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var name by rememberSaveable { mutableStateOf("") }
+    var link by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf(Say()) }
+    var taken by remember { mutableStateOf(false) }
+    var said by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    BackHandler(busy) {} // the link comes only once
+    val admin = view.meta.me?.isAdmin == true
+    fun go() {
+        if (busy || link.isNotEmpty()) return
+        taken = false; error = Say(if (tidy(name).isEmpty()) "Type a username for them." else wrong(name, MAX_USERNAME) ?: "")
+        if (error.text.isNotEmpty()) return
+        busy = true
+        scope.launch {
+            try { app.invite(tidy(name)).let { name = it.name; link = it.invite.link } } catch (e: Refused) { error = Say(e.message); taken = e.error == "name_taken" }
+            busy = false
+        }
+    }
+    fun back() { if (!busy) nav.askBack() }
+    val unsaved = if (link.isEmpty() && tidy(name).isNotEmpty()) TYPED else ""
+    SideEffect { nav.unsaved = unsaved }
+    if (link.isEmpty()) return Page("Invite someone", onBack = ::back, error = error, buttons = { OtherButton("Cancel", ::back); MainButton(if (busy) "One moment…" else "Invite", ::go) }) {
+        Box("Username for someone new", name, { if (!busy) name = it }, focus = true, showLabel = error.text.isEmpty(), correct = false, capitals = KeyboardCapitalization.Words, onDone = ::go) // little room beside a message
+        Words(if (taken && admin) "If they lost their link, make a new one in the web app." else "They sign in with this username.", small = true)
+    }
+    fun share() = try { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) } catch (_: ActivityNotFoundException) { said = "No app on this phone can share it. Copy the link instead." }
+    fun copy() { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Invite", link)); said = "Copied." }
+    Page("Invite for $name", onBack = nav::back, changes = link, buttons = { OtherButton("Copy link", ::copy); MainButton("Share link", ::share) }) {
+        Notice(said)
+        Words("Send this link to them only. It works once, for 7 days.", bold = true)
+        Words(link)
+        if (!admin) Words("If you lose it, invite the same username again for a new link. This one then stops working.")
+        Words("$name will see lists shared with everyone. To share others, open a list, then List settings, Shared with.")
+    }
 }
 
 @Composable

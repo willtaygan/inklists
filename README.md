@@ -17,7 +17,7 @@ devices, or invite back someone who was removed. Removing someone also stops the
 
 **Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it.
 If the maker is removed, an admin who sees the list can change its sharing. Lists only the maker could see are then hidden, and
-come back if they are invited again under the same name, so give a different person a different name. Other people's lists have
+come back if they are invited again under the same username, so give a different person a different one. Other people's lists have
 to be shared with them again. Lists made before this was added stay shared with everyone. The app does not show an admin other
 people's private lists, but **whoever runs the server can read them** in the database and in every copy of it.
 

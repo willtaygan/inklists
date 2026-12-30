@@ -351,7 +351,7 @@ function signIn() {
   const n = unsaved(), me = store.meta.me;
   show('', h('h1', {}, 'InkLists'), me && n ? h('p', {}, `${n} ${n === 1 ? 'change' : 'changes'} by ${me.name} ${n === 1 ? 'is' : 'are'} not saved yet. Sign in as ${me.name} to keep ${n === 1 ? 'it' : 'them'}.`) : me ? h('p', {}, `${me.name} was signed out on this device.`) : null, form(
     async ({ name, password }) => enter(() => api('login', { name, password, device: deviceName() })), 'Sign in',
-    h('label', {}, 'Your name', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
+    h('label', {}, 'Username', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
     passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
   h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
 }
@@ -387,7 +387,7 @@ async function welcome(invite) {
       : [h('p', {}, `This invite is for ${name}. ${was} is signed out on this device.`), link(`Sign in as ${was}`, '#/')]));
   };
   refresh();
-  show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Choose a password. Later you will sign in as ', h('strong', {}, name), ' with this password.'), form(
+  show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Your username is ', h('strong', {}, name), '. Choose a password. Later you will sign in with both.'), form(
     async ({ password, again }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
       await enter(() => accept(invite, name, password));
@@ -441,7 +441,7 @@ function listsScreen(archived) {
     more.hidden = ![...v.lists.values()].some(l => l.archived);
     write(empty, archived ? 'No archived lists.' : more.hidden ? 'No lists yet. Name your first one below, like “Groceries”.' : 'No lists here. Look in Archived lists below, or name a new one.');
     patch(ul, lists, l => h('li', {}, h('button', { class: 'open goes', onclick: () => open(`#/list/${l.id}`) }, h('span'), h('span', { class: 'soft' }))),
-      (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id); write(a, l.name); write(b, n ? `${n} left` : n === 0 ? 'All done' : 'Empty'); });
+      (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id), words = n === 0 ? 'All done' : 'Empty'; write(a, l.name); write(b, n ? `${n}` : words); li.firstChild.setAttribute('aria-label', `${l.name} ${n ? `${n} left` : words}`); }); // a number alone says little when read aloud
   };
   refresh();
 }
@@ -655,7 +655,7 @@ async function settingsScreen(from) {
   const share = ({ name, joined }, token) => {
     const url = `${location.origin}/#invite=${token}`;
     ask(h('h2', {}, joined ? `New password link for ${name}` : `Invite for ${name}`), h('p', {}, 'Send this link to them only. It works once, for 7 days.'), h('p', {}, h('code', {}, url)),
-      me.is_admin ? null : h('p', {}, 'If you lose it, invite the same name again for a new link. This one then stops working.'),
+      me.is_admin ? null : h('p', {}, 'If you lose it, invite the same username again for a new link. This one then stops working.'),
       joined ? null : h('p', { class: 'soft' }, `${name} will see lists shared with everyone. To share others, open a list and tap the line under its name.`),
       h('div', { class: 'bar' }, h('button', { class: 'main', onclick: async e => {
         if (navigator.share) return navigator.share({ url }).catch(() => {});
@@ -674,11 +674,11 @@ async function settingsScreen(from) {
     drawn = true; box = canInvite(me);
     rest.replaceChildren(...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
-    addRow('Name of someone to invite', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)].filter(Boolean) : []),
+    addRow('Username for someone new', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)].filter(Boolean) : []),
     h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,
       h('br'), h('small', { class: 'soft' }, d.this_device ? 'This device' : `Last used ${new Date(d.last_seen_at).toLocaleDateString()}`)),
     d.this_device ? null : h('button', { class: 'link', 'aria-label': `Sign out ${d.person}’s ${d.label}`, onclick: act(async () => {
-      if (!confirm(`Sign out ${d.person}’s ${d.label}? To use InkLists there again, they need their name and password.`)) return;
+      if (!confirm(`Sign out ${d.person}’s ${d.label}? To use InkLists there again, they need their username and password.`)) return;
       await api('devices/sign-out', { id: d.id }); draw();
     }) }, 'Sign out')))));
   });
@@ -690,7 +690,7 @@ async function settingsScreen(from) {
       say(p.can_invite ? `${p.name} can no longer invite people.` : `${p.name} can now invite other people, in Settings.`); draw();
     })]]),
     ['Remove from InkLists', 'Signs them out everywhere. Lists they shared stay.', () => {
-      if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same name.${p.can_invite ? ' Invites they sent that nobody used yet stop working.' : ''}`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
+      if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same username.${p.can_invite ? ' Invites they sent that nobody used yet stop working.' : ''}`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
     }, 'danger']);
   refresh = () => { // an admin may allow it, or stop it, while this is open
     const now = store.meta.me;

@@ -6,7 +6,7 @@ fixed code and `message` is plain English that can be shown. New fields may appe
 
 ## Signing in
 
-`login` with `{"name", "password", "kind": "app", "device": "Mudita Kompakt"}` returns `{"token", "person"}`. Keep the token in the
+The apps call a person's `name` their username. `login` with `{"name", "password", "kind": "app", "device": "Mudita Kompakt"}` returns `{"token", "person"}`. Keep the token in the
 phone's secure storage and send it as `Authorization: Bearer <token>`. It lasts until it is signed out, or 400 days unused.
 
 `invite/accept` with `{"invite", "password", "kind": "app", "device"}` does the same for a first sign-in. The invite is the part

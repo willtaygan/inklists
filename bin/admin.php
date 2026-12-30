@@ -38,7 +38,7 @@ try {
         'invite' => (static function () use ($database, $need, $link): string {
             $pdo = Db::open($database);
             $p = Db::row($pdo, 'SELECT id, name FROM people WHERE ' . Auth::BY_NAME . ' AND active = 1', [Auth::nameKey($need(0))])
-                ?? throw new \RuntimeException('Nobody has that name');
+                ?? throw new \RuntimeException('Nobody has that username');
             return "{$p['name']}: " . $link((new Auth($pdo))->invite($p['id']));
         })(),
         'people' => Db::all(Db::open($database), 'SELECT name, is_admin, password_hash IS NOT NULL joined FROM people WHERE active = 1 ORDER BY created_at'),

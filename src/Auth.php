@@ -33,7 +33,7 @@ final class Auth
     {
         $name = trim($name);
         if ($name === '' || mb_strlen($name) > 40 || preg_match('/\p{C}/u', $name)) {
-            throw new HttpError(422, 'bad_name', 'Use a name of 1 to 40 characters.');
+            throw new HttpError(422, 'bad_name', 'Use a username of 1 to 40 characters.');
         }
         return Db::write($this->pdo, fn(): array => $this->add($name, $admin, $by)); // all of it or nothing: no name without a link
     }
@@ -46,13 +46,13 @@ final class Auth
             if ($limited && Db::row($this->pdo, 'SELECT 1 FROM invites WHERE person_id = ? AND made_by = ?', [$has['id'], $by['id']])) {
                 return ['id' => $has['id'], 'name' => $has['name'], 'invite' => $this->newInvite($has['id'], $by)];
             }
-            throw new HttpError(409, 'name_taken', 'Someone already has that name.');
+            throw new HttpError(409, 'name_taken', 'Someone already has that username.');
         }
         // Someone who was removed and is invited again gets the lists that only they could see back.
         foreach (Db::all($this->pdo, 'SELECT id, name FROM people WHERE active = 0 ORDER BY created_at DESC') as $was) {
             if (self::nameKey($was['name']) === self::nameKey($name)) {
                 if ($limited) {
-                    throw new HttpError(409, 'was_removed', 'Someone with that name was removed. Only the person who runs InkLists can invite them again. If this is someone else, use a different name.');
+                    throw new HttpError(409, 'was_removed', 'Someone with that username was removed. Only the person who runs InkLists can invite them again. If this is someone else, use a different username.');
                 }
                 Db::run($this->pdo, 'UPDATE people SET active = 1, name = ?, name_key = ?, is_admin = ?, can_invite = 0 WHERE id = ? AND active = 0',
                     [$name, self::nameKey($name), (int)$admin, $was['id']]);
@@ -83,7 +83,7 @@ final class Auth
                 self::requireAdmin($may ?? ['is_admin' => false]);
             }
             if (!$may['is_admin'] && ($person['password_hash'] !== null || Db::row($this->pdo, 'SELECT 1 FROM invites WHERE person_id = ? AND made_by IS NOT ?', [$personId, $by['id']]))) {
-                throw new HttpError(409, 'name_taken', 'Someone already has that name.');
+                throw new HttpError(409, 'name_taken', 'Someone already has that username.');
             }
         }
         $token = bin2hex(random_bytes(24));
@@ -148,7 +148,7 @@ final class Auth
             }
         });
         $person = Db::row($this->pdo, 'SELECT * FROM people WHERE ' . self::BY_NAME . ' AND active = 1', [$key]);
-        $wrong = new HttpError(401, 'wrong_login', 'That name and password do not match. Check how you typed both.');
+        $wrong = new HttpError(401, 'wrong_login', 'That username and password do not match. Check how you typed both.');
         if (($person['password_hash'] ?? null) === null || strlen($password) > 200) {
             password_hash('x', PASSWORD_ARGON2ID, self::COST); // same wait as a real check, so names cannot be probed
             throw $wrong;

@@ -63,16 +63,16 @@ class JourneyTest {
         val f = File(phone.activity.filesDir, "$name.png")
         f.outputStream().use { InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
-    private fun signIn(password: String) { type("Server address", server); type("Your name", "A"); type("Password", password); press("Sign in") }
+    private fun signIn(password: String) { type("Server address", server); type("Username", "A"); type("Password", password); press("Sign in") }
     private fun addItems(vararg items: String) { press("Add"); for (i in items) { type("Item", i); press("Add"); see("Added: $i") }; press("Done"); onList() }
 
     @Test fun step1_signInAddTickUndoClear() {
         see("Server address"); shot("01-sign-in")
         phone.onNodeWithText("New here", substring = true).assertIsDisplayed(); phone.onNodeWithContentDescription("Scroll down").assertDoesNotExist() // it all fits
-        type("Server address", "http://lists.example.com"); type("Your name", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
+        type("Server address", "http://lists.example.com"); type("Username", "A"); type("Password", "x"); press("Sign in"); see("must start with https://")
         press("Use invite"); press("Back"); see("lists.example.com")
-        type("Password", ""); press("Sign in"); see("Type your name"); press("Sign in"); phone.onNodeWithText("Type your name", substring = true).assertIsDisplayed()
-        signIn("wrong"); see("do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
+        type("Password", ""); press("Sign in"); see("Type your username"); press("Sign in"); phone.onNodeWithText("Type your username", substring = true).assertIsDisplayed()
+        signIn("wrong"); see("That username and password do not match"); phone.onNodeWithText("do not match", substring = true).assertIsDisplayed(); shot("16-wrong-password")
         signIn("A-password"); see("No lists yet")
         press("New list"); type("Name of the list", "Groceries"); press("Make list"); see("Nothing on this list yet")
         // Private at first, and shared at once, before the server can have heard of it by itself.
@@ -141,6 +141,21 @@ class JourneyTest {
         tick("C"); press("Save"); see("You were signed out of InkLists."); Thread.sleep(500); see("You were signed out of InkLists."); phone.onNodeWithText("Saved", substring = true).assertDoesNotExist()
         signIn("A-password"); press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); box("C").assertIsOn(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")
     }
+    /** Invite someone new, from Settings and from Shared with. The link is read back from where Copy put it, and has to work. */
+    @Test fun step2d_inviteSomeone() {
+        val app = phone.activity.application as InkLists; val label = "Username for someone new"
+        fun copied(): String { press("Copy link"); see("Copied."); var link = ""; phone.runOnUiThread { link = phone.activity.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString() }; return link }
+        fun below(row: String) { settle(); phone.onNode(hasText(row) and hasClickAction()).performScrollTo(); press(row) } // past the people
+        fun whose(link: String) = kotlinx.coroutines.runBlocking { app.checkInvite(link).second }
+        phone.onNode(hasText("Groceries") and hasContentDescription("2 left") and hasText("Groceries")).assertIsDisplayed() // just the number, read aloud with its word
+        press("Settings"); press("Invite someone"); press("Invite"); see("Type a username for them."); type(label, "b"); press("Invite"); see("Someone already has that username."); see("If they lost their link, make a new one in the web app."); shot("32-invite-someone")
+        type(label, "Gus"); back(); see("What you typed will be lost."); press("Stay"); press("Invite"); see("Invite for Gus"); see("It works once, for 7 days."); shot("33-invite-link")
+        assertEquals("Gus", whose(copied())); back(); see("Sign out of this phone"); back()
+        // On the way from Shared with: the new person is there, and a choice not saved yet is kept.
+        press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); press("Chosen people"); tick("C"); below("Invite someone"); see("They sign in with this username."); type(label, "Hal"); press("Invite"); see("Invite for Hal")
+        back(); see("Hal"); box("B").assertIsOn(); box("C").assertIsOff(); box("Hal").assertIsOff(); shot("34-invited-from-sharing")
+        below("Invite someone"); see("They sign in with this username."); signal(false); type(label, "Ida"); press("Invite"); see("There is no connection."); signal(true); Thread.sleep(3000); back(); press("Leave"); see("Hal"); back(); press("Leave"); see("Archive list")
+    }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
         see("Empty"); phone.onNodeWithText("Archived lists").assertDoesNotExist()
@@ -175,7 +190,7 @@ class JourneyTest {
         press("Beach picnic"); listSettings(); renamedUnder("Restore removed items"); see("Archive list"); assertFalse("a stray tap archived the list", app.store.view.value.lists.getValue(hut).archived)
         press("Shared with"); see("Also people who join later."); renamedUnder("Just me"); phone.onNode(hasText("Everyone") and hasClickAction()).assertIsNotSelected()
         press("Everyone"); phone.onNode(hasText("Everyone") and hasClickAction()).assertIsSelected(); back(); press("Leave"); see("Archive list"); back(); onList(); back(); rename("Beach picnic"); sent()
-        press("Settings"); see("To invite someone or sign out a lost phone, open InkLists in a web browser on a computer or another phone."); phone.onNodeWithText("Archived lists").assertDoesNotExist(); back(); see("New list")
+        press("Settings"); see("To sign out a lost phone, open InkLists in a web browser on a computer or another phone."); phone.onNodeWithText("Archived lists").assertDoesNotExist(); back(); see("New list")
     }
     private fun see(a: String, or: String) = phone.waitUntil(20_000) { listOf(a, or).any { phone.onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() } }
 
@@ -203,8 +218,8 @@ class JourneyTest {
     @Test fun step6_offlineOnceMore() { see("Offline"); press("Groceries"); addItems("Candles"); see("1 change will be sent later") }
     @Test fun step7_signedOutByTheServer() {
         see("You were signed out"); see("1 change by A is not saved yet"); phone.onNodeWithText("Groceries").assertDoesNotExist(); shot("09-signed-out")
-        type("Server address", server); type("Your name", "Zoe"); type("Password", "x"); press("Sign in"); see("If this is not A, 1 change by A will be lost") // asks before it drops anything
-        type("Your name", " a "); type("Password", "A-password"); press("Sign in") // capitals and spaces do not matter
+        type("Server address", server); type("Username", "Zoe"); type("Password", "x"); press("Sign in"); see("If this is not A, 1 change by A will be lost") // asks before it drops anything
+        type("Username", " a "); type("Password", "A-password"); press("Sign in") // capitals and spaces do not matter
         press("Groceries"); see("Candles"); sent(); press("Hide"); see("Show") // the choice outlived being signed out
     }
     /** Keep the phone's database busy, so that a save takes as long as [work]. Longer than about 2 s and the save fails. */
@@ -305,6 +320,7 @@ class JourneyTest {
         phone.onNode(hasText("Dee-password")).assertDoesNotExist(); eye("Show"); see("Dee-password"); shot("14-invite"); eye("Hide"); gone("Dee-password"); press("Next")
         type("The same password again", "Dee-passwort"); press("Save"); see("The passwords are not the same"); phone.onNodeWithText("The passwords", substring = true).assertIsDisplayed(); shot("18-not-the-same")
         press("Back"); see("New password for"); press("Next"); type("The same password again", "Dee-password"); eye("Show"); shot("19-again"); press("Save"); see("Groceries") // the invite was not used up
+        press("Settings"); see("Sign out of this phone"); phone.onNodeWithText("Invite someone").assertDoesNotExist() // Dee may not
     }
     @Test fun step10_signOutWithoutTheServer() {
         see("Offline"); press("Groceries"); addItems("Never sent"); back(); press("Settings"); press("Sign out of this phone"); press("Sign out")

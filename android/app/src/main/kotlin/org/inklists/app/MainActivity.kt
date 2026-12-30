@@ -145,6 +145,7 @@ private fun SignedIn(app: InkLists, view: View) {
             "archived" -> ListsPage(app, view, nav, archived = true)
             "newlist" -> NewListPage(app, nav)
             "settings" -> SettingsPage(app, view, nav)
+            "invite" -> InviteSomeonePage(app, view, nav)
             "signout" -> SignOutPage(app, view, nav)
             "list" -> ListPage(app, view, nav, id)
             "add" -> AddPage(app, view, nav, id)

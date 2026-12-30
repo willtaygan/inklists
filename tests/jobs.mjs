@@ -35,7 +35,7 @@ try {
     await says(ann, 'Only you can see this list'); must(await ann.evaluate(() => document.activeElement.getAttribute('aria-label')) === 'Add an item', 'the cursor is not in the box'); await both(ann, '20-new-list-phone');
     await press(ann, 'Only you can see this list'); await says(ann, 'Nobody else has been invited yet.');
     await press(ann, 'Invite someone');
-    await ann.getByLabel('Name of someone to invite').fill('Sam'); await press(ann, 'Invite', true);
+    await ann.getByLabel('Username for someone new').fill('Sam'); await press(ann, 'Invite', true);
     await says(ann, 'Sam will see lists shared with everyone. To share others, open a list and tap the line under its name.');
     const link = await ann.locator('code').innerText(); await press(ann, 'Close');
     await ann.getByRole('heading', { name: 'Settings' }).waitFor(); await says(ann, 'Sam (invited)'); await press(ann, 'Back to Shared with'); await says(ann, 'Chosen people');
@@ -126,7 +126,7 @@ try {
     await press(ann, 'Settings'); const out = ann.getByRole('button', { name: /^Sign out Sam’s / }); await out.waitFor(); await both(ann, '24-settings-phone');
     const at = async n => (await ann.getByText(n, { exact: true }).boundingBox()).y;
     must(await at('People') < await at('Signed-in devices') && await at('Signed-in devices') < await at('Sign out of this device'), 'the order');
-    asked.length = 0; yes = false; await out.click(); must(asked.length === 1 && /^Sign out Sam’s .+\? .*name and password/.test(asked[0]), `asked: ${asked}`);
+    asked.length = 0; yes = false; await out.click(); must(asked.length === 1 && /^Sign out Sam’s .+\? .*username and password/.test(asked[0]), `asked: ${asked}`);
     await out.waitFor(); yes = true; await out.click(); await out.waitFor({ state: 'detached' }); await sam.getByRole('button', { name: 'Sign in' }).waitFor();
   });
   await job('a forgotten password: a new link that works', async () => {

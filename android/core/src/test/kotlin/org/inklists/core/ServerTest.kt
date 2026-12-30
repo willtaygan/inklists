@@ -50,6 +50,15 @@ class ServerTest {
         for ((name, may) in mapOf("A" to true, "B" to true, "C" to false)) { val p = Phone(name); assertFalse(p.store.view.value.meta.me!!.invites); p.store.sync(); assertEquals(name, may, p.store.view.value.meta.me!!.invites) }
     }
 
+    @Test fun `someone new is invited with a link that works`() = runBlocking {
+        val made = api.invite(url, tokens.getValue("B"), "Nia"); assertEquals("Nia", made.name)
+        assertEquals("Nia", api.checkInvite(inviteLink(made.invite.link, allowLocalHttp = true)))
+        val again = api.invite(url, tokens.getValue("B"), "nia"); assertEquals("as first written", "Nia", again.name)
+        assertEquals("the lost link stops", 410, (runCatching { api.checkInvite(made.invite) }.exceptionOrNull() as Refused).status)
+        assertEquals("name_taken", (runCatching { api.invite(url, tokens.getValue("A"), "Nia") }.exceptionOrNull() as Refused).error)
+        assertEquals("admin_only", (runCatching { api.invite(url, tokens.getValue("C"), "Oz") }.exceptionOrNull() as Refused).error)
+    }
+
     @Test fun `access taken away while offline costs no other edit, and the lost ones are told`() = runBlocking {
         val a = Phone("A"); val b = Phone("B"); val l = newId(); val own = newId(); val milk = newId(); val nails = newId()
         a.store.edit(listOf(newList(l, "Groceries"), item(milk, "text" to "Milk", create = true, list = l))); a.store.sync(); share("A", l, only("B"))
