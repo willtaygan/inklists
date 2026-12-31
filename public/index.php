@@ -168,7 +168,10 @@ try {
         case '/api/v1/lists/sharing':
             reply(['ok' => true] + (new Sharing($pdo))->show($me, $text('id')));
         case '/api/v1/lists/share':
-            (new Sharing($pdo))->change($me, $text('id'), $in['with'] ?? null);
+            (new Sharing($pdo))->change($me, $text('id'), $in['with'] ?? null, $in['others_add'] ?? null);
+            reply(['ok' => true]);
+        case '/api/v1/lists/add-people':
+            (new Sharing($pdo))->add($me, $text('id'), $in['people'] ?? null);
             reply(['ok' => true]);
         case '/api/v1/people':
             reply(['ok' => true, 'people' => $auth->people($me), 'mail_failed' => Mail::failed((string)getenv('INKLISTS_DB'))]);

@@ -91,7 +91,7 @@ try {
     // A notice pushes the choices of who sees a list down: another one must not be chosen.
     await p.evaluate(h => { location.hash = h; }, `#/sharing/${over}`); await button('Save').waitFor(); await p.getByRole('radio', { name: /^Chosen/ }).check(); await p.waitForTimeout(500);
     const picked = () => p.locator('.pick').evaluateAll(l => l.filter(e => e.firstChild.checked).map(e => e.innerText.split('\n')[0]).join());
-    b = await p.locator('.names .pick').last().boundingBox();
+    b = await p.locator('.names .pick').filter({ hasText: 'Dan' }).boundingBox();
     await p.evaluate(list => new Promise(r => { const q = indexedDB.open('inklists', 1); q.onsuccess = () => { const t = q.result.transaction('waiting', 'readwrite'), i = () => crypto.randomUUID?.() ?? `${Math.random()}-lost-item`; t.objectStore('waiting').add({ id: i(), type: 'item', target: i(), create: true, list, set: { text: 'Rope' }, made_at: Date.now(), base: 0 }); t.oncomplete = () => { q.result.close(); r(); }; }; }), id());
     await p.waitForFunction(() => !document.getElementById('lost').hidden); await hit(b.x + 60, b.y + b.height / 2); await p.waitForTimeout(300);
     check(`${on}: a tap on a person just as a notice comes chooses nobody else`, await picked() === 'Chosen people', await picked());

@@ -37,7 +37,8 @@ Nobody has tried InkLists itself on a real Kompakt yet: it is tested on an Andro
 
 - It checks for news when opened, when a list is opened, after an edit and on Refresh. A list left open does not change by itself, unless
   the last try failed: then it tries again when the signal returns.
-- New lists are private. List settings, Shared with, needs a signal: it says who sees the list and lets its maker change that.
+- New lists are private. List settings, Shared with, needs a signal: it says who sees the list and lets its maker change that. If the maker lets
+  the others add people, they can do that there too.
 - What the server could not keep is shown on every page until you press OK, also after a restart.
 - It is always black on white, also when the phone is set to dark.
 - Nothing is sent while the app is closed. Unsent changes are kept and go the next time it is opened with a signal.

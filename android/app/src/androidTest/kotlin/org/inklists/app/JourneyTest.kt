@@ -156,6 +156,23 @@ class JourneyTest {
         back(); see("Hal"); box("B").assertIsOn(); box("C").assertIsOff(); box("Hal").assertIsOff(); shot("34-invited-from-sharing")
         below("Invite someone"); see("They sign in with this username."); signal(false); type(label, "Ida"); press("Invite"); see("There is no connection."); signal(true); Thread.sleep(3000); back(); press("Leave"); see("Hal"); back(); press("Leave"); see("Archive list")
     }
+    /** B's list, to which B lets others add people: C is added. Then our own list gets that switch. */
+    @Test fun step2e_othersAddPeople() {
+        press("Library books"); listSettings(); press("Shared with"); see("B made this list. You can add people to it, but not take anyone off."); see("Add people:"); shot("35-add-people")
+        press("Add"); see("Choose at least one person."); tick("C"); back(); see("Leave without saving?"); press("Stay"); press("Add"); see("Added C.")
+        press("Shared with"); see("These people see it:"); phone.onNode(hasText("C") and isToggleable()).assertDoesNotExist(); see("C"); back(); see("Archive list"); back(); onList(); back()
+        val lets = hasText("They can add people too", substring = true) and isToggleable()
+        press("Groceries"); listSettings(); press("Shared with"); see("Also people who join later."); phone.onNode(lets).assertDoesNotExist(); press("Chosen people"); tick("C")
+        settle(); phone.onNode(lets).performScrollTo().assertIsOff().performClick(); settle(); phone.onNode(lets).assertIsOn(); shot("36-others-add"); press("Save"); see("Saved. Shared with: Chosen people.")
+        press("Shared with"); see("Also people who join later."); settle(); phone.onNode(lets).performScrollTo().assertIsOn()
+        // C is added by someone while this page has only its switch changed and the invite page is open: C stays.
+        phone.onNode(lets).performClick(); settle(); phone.onNode(hasText("Invite someone") and hasClickAction()).performScrollTo(); press("Invite someone"); see("They sign in with this username.")
+        val app = phone.activity.application as InkLists; val groceries = app.store.view.value.lists.values.first { it.name == "Groceries" }.id
+        kotlinx.coroutines.runBlocking { app.addPeople(groceries, app.sharing(groceries).people.filter { it.name == "C" }.map { it.id }) }
+        back(); see("Chosen people"); settle(); phone.onNode(lets).performScrollTo().assertIsOff(); settle(); box("C").performScrollTo().assertIsOn(); press("Save"); see("Saved. Shared with: Chosen people.")
+        press("Shared with"); see("Also people who join later."); settle(); box("C").performScrollTo().assertIsOn()
+        settle(); phone.onNode(hasText("Everyone") and hasClickAction()).performScrollTo(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")
+    }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */
     @Test fun step2b_jobs() {
         see("Empty"); phone.onNodeWithText("Archived lists").assertDoesNotExist()

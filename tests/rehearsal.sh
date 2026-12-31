@@ -40,7 +40,7 @@ unpack damaged; echo x >> "$w/damaged/src/Db.php"
 no 'a damaged package is refused' 'does not match its checksums' bash "$w/damaged/deploy/go-live.sh" "${answers[@]}"
 phpdismod -v 8.3 -s cli mbstring; no 'a missing part of PHP is named' "PHP's mbstring is missing" bash "$go" "${answers[@]}"; phpenmod -v 8.3 -s cli mbstring
 # A first install that cannot finish leaves nothing that looks like lists, and an empty file from one that was cut off is no obstacle.
-unpack never; echo 'CREATE TABLE nonsense (' > "$w/never/migrations/004_bad.sql"; seal never "$(fake 9)"
+unpack never; echo 'CREATE TABLE nonsense (' > "$w/never/migrations/005_bad.sql"; seal never "$(fake 9)"
 no 'a first install that fails is backed out' 'previous state is back' bash "$w/never/deploy/go-live.sh" "${answers[@]}"; same '…with no lists left half made' "$(ls -A /var/lib/inklists/data)" ''
 : > /var/lib/inklists/data/lists.sqlite; read_php=$(stat -c %y /run/php/php8.3-fpm.pid)
 no 'without a DNS record the website step stops' 'no DNS record yet' bash "$go" "${answers[@]}"
@@ -179,12 +179,13 @@ systemctl start inklists-nightly; grep -q bea@home.test $db* && there=1 || there
 same 'the off-server copy has no address, and no copy has the mailbox' "$there $(cat /var/lib/inklists/offsite/* | grep -c bea@home) $(cat /var/lib/inklists/offsite/* /var/lib/inklists/private/* | grep -c mailbox-secret)" '1 0 0'
 kill $mailer
 
+post lists/share "{\"id\":\"list-0000\",\"others_add\":true}" "$T" >/dev/null
 # Back to the real 0.10, some use there, and up again with the real upgrade.
 mkdir "$w/ten"; tar -xzf "$ten" --strip-components=1 -C "$w/ten"; r=/srv/inklists/releases/$(head -c 12 "$w/ten/COMMIT"); new=$(readlink /srv/inklists/current)
 install -d "$r"; cp -r "$w/ten/"{bin,deploy,migrations,public,src,COMMIT} "$r/"; chmod -R u=rwX,go=rX "$r"; echo "$r" > /srv/inklists/previous
 no 'the plain way back is refused' 'nothing was changed' bash $new/deploy/rollback.sh
 t 'going back to 0.10' bash $new/deploy/back-to-0.10.sh; same '…keeps the lists and who is signed in' "$(readlink /srv/inklists/current) $(count) $(post sync '{}' "$B2" | field "['ok']")" "$r 41 True"
-same '…and leaves no address' "$(sqlite3 $db 'PRAGMA user_version; PRAGMA integrity_check; SELECT count(*) FROM pragma_table_info("people") WHERE name = "email"' | paste -sd' ')" '2 ok 0'
+same '…and leaves no address' "$(sqlite3 $db 'PRAGMA user_version; PRAGMA integrity_check; SELECT (SELECT count(*) FROM pragma_table_info("people") WHERE name = "email") + (SELECT count(*) FROM pragma_table_info("lists") WHERE name = "others_add")' | paste -sd' ')" '2 ok 0'
 post sync "{\"now\":$(now),\"ops\":[$(item ten)]}" "$T" >/dev/null
 t 'the upgrade from 0.10' bash "$go"; same '…keeps everything, also what was added there' "$(readlink /srv/inklists/current) $(count) $(post email '{}' "$B2" | field "['email']")" "$new 42 None"
 runuser -u inklists -- sqlite3 $db "DELETE FROM items WHERE id = 'item-ten-0000'"   # 41 again, as the rest expects
@@ -201,17 +202,17 @@ no 'a broken PHP file of another site is named' 'pool neighbour' bash "$w/code/d
 rm /etc/php/8.3/fpm/pool.d/neighbour.conf
 unpack broken; printf '<?php syntax error' > "$w/broken/public/index.php"; seal broken "$(fake b)"
 no 'a release that does not answer is backed out' 'previous state is back' bash "$w/broken/deploy/install.sh"; same '…with the site still working' "$(readlink /srv/inklists/current) $(count)" "$one 41"
-unpack badsql; echo 'CREATE TABLE nonsense (' > "$w/badsql/migrations/004_bad.sql"; seal badsql "$(fake c)"
+unpack badsql; echo 'CREATE TABLE nonsense (' > "$w/badsql/migrations/005_bad.sql"; seal badsql "$(fake c)"
 no 'a release that cannot upgrade the database is refused' 'nothing was changed' bash "$w/badsql/deploy/install.sh"; same '…with the site still working' "$(count)" 41
-unpack half; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/half/migrations/004_extra.sql"; printf '<?php syntax error' > "$w/half/public/index.php"; seal half "$(fake e)"
+unpack half; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/half/migrations/005_extra.sql"; printf '<?php syntax error' > "$w/half/public/index.php"; seal half "$(fake e)"
 no 'failing after the database was upgraded is backed out' 'previous state is back' bash "$w/half/deploy/install.sh"; same '…database and all' "$(count)" 41
-unpack grow; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/grow/migrations/004_extra.sql"; seal grow "$(fake d)"
+unpack grow; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/grow/migrations/005_extra.sql"; seal grow "$(fake d)"
 t 'an upgrade that changes the database' bash "$w/grow/deploy/install.sh"; same '…keeps everything' "$(count)" 41
 no 'rolling back past it is refused, so no edits are lost' 'nothing was changed' bash /srv/inklists/current/deploy/rollback.sh
 
 # The worst moments. Phones keep saving all the while; an edit answered "applied" must still be there afterwards.
-upg() { unpack "$1"; printf '%s\n' "$2" > "$w/$1/migrations/005_$1.sql"; seal "$1" "$(fake "$3")"; }
-cp_mig() { cp "$w/grow/migrations/004_extra.sql" "$w/$1/migrations/"; seal "$1" "$(cat "$w/$1/COMMIT")"; }
+upg() { unpack "$1"; printf '%s\n' "$2" > "$w/$1/migrations/006_$1.sql"; seal "$1" "$(fake "$3")"; }
+cp_mig() { cp "$w/grow/migrations/005_extra.sql" "$w/$1/migrations/"; seal "$1" "$(cat "$w/$1/COMMIT")"; }
 start=$(count)
 writer() { local i=0 o; while [[ ! -e $w/stop ]]; do i=$((i+1)); o=$(item "w$1-$i"); if post sync "{\"now\":$(now),\"ops\":[$o]}" "$T" | grep -q '"applied"'; then echo "item-w$1-$i-0000" >> "$w/told"; else echo "$o" >> "$w/unanswered"; fi; done; }
 for i in 1 2 3; do writer $i & done
@@ -233,7 +234,7 @@ find /srv/inklists/releases/222222222222 -type f -exec truncate -s 0 {} +
 t '…and installing again finds them and finishes' bash "$w/slow/deploy/install.sh"
 same '…with the whole release' "$(diff -rq "$w/slow/src" /srv/inklists/current/src && basename "$(readlink /srv/inklists/current)")" 222222222222
 # An older installer that was cut off can leave a release in use that opens the upgraded lists before the last check: what phones save then stays.
-unpack nxt; cp "$w/slow/migrations/"00[45]* "$w/nxt/migrations/"; echo 'CREATE TABLE nxt (x INTEGER) STRICT;' > "$w/nxt/migrations/006_nxt.sql"; seal nxt "$(fake 3)"
+unpack nxt; cp "$w/slow/migrations/"00[56]* "$w/nxt/migrations/"; echo 'CREATE TABLE nxt (x INTEGER) STRICT;' > "$w/nxt/migrations/007_nxt.sql"; seal nxt "$(fake 3)"
 cp -r "$w/nxt" "$w/bad"; sed -i 's/<title>InkLists/<title>Other/' "$w/bad/public/static/app.html"; seal bad "$(fake 4)"
 install -d /srv/inklists/releases/333333333333; cp -r "$w/nxt/"{bin,deploy,migrations,public,src,COMMIT} /srv/inklists/releases/333333333333/; chmod -R u=rwX,go=rX /srv/inklists/releases/333333333333
 ln -sfnT /srv/inklists/releases/333333333333 /srv/inklists/current

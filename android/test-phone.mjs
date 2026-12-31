@@ -86,6 +86,10 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     await step('step2d_inviteSomeone');
     const people = (await call(server, 'people', {}, tokens.A)).people.filter(p => !p.joined).map(p => p.name);
     ok('server: Gus and Hal are invited, and nobody else is', ['Gus', 'Hal'].every(n => people.includes(n)) && !people.includes('Ida'));
+    const whoIs = async n => (await call(server, 'sync', {}, tokens[n])).me.id;
+    await share(2, [await whoIs('A')]); await call(server, 'lists/share', { id: more[2].target, others_add: true }, tokens.B);
+    await step('step2e_othersAddPeople');
+    ok('server: C was added to the list of B', (await call(server, 'sync', {}, tokens.C)).list_ids.includes(more[2].target)); await share(2, 'everyone');
     await step('step2b_jobs');
     await signal(false);
     await step('step3_offlineEdits');

@@ -169,14 +169,14 @@ try {
   const opened = runPhp(`$f = getenv('INKLISTS_DB'); try { (fn() => self::connect($f))->bindTo(null, InkLists\\Db::class)(); } catch (PDOException) { echo 'refused '; } echo json_encode(file_exists($f));`, { INKLISTS_DB: `${s.dir}/not-there.sqlite` });
   check('opening lists that were just moved away does not start empty ones', opened === 'refused false', opened);
   admin(s.db, 'add-person', 'Mary  Ann'); check('a name typed the way it is shown is found', admin(s.db, 'invite', 'Mary  Ann').includes('#invite='));
-  check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":3,"to":3}');
+  check('migrating again changes nothing', admin(s.db, 'migrate') === '{"from":4,"to":4}');
 
   // Lists from release 0.9, which had only the first migration.
   const old = `${s.dir}/old.sqlite`;
   runPhp(`$p = new PDO('sqlite:' . getenv('DB')); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION); $sql = str_replace("\r\n", "\n", file_get_contents(getenv('SQL')));
     $p->exec('CREATE TABLE schema_meta (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL) STRICT'); $p->exec($sql);
     $p->exec("INSERT INTO schema_meta VALUES (1, '" . hash('sha256', $sql) . "'); INSERT INTO people VALUES ('p_a', 'Ann', 'ann', NULL, 1, 1, 1), ('p_b', 'Ben', 'ben', NULL, 0, 1, 2); PRAGMA user_version = 1");`, { DB: old, SQL: `${root}/migrations/001_core.sql` });
-  check('lists from before are upgraded', admin(old, 'migrate') === '{"from":1,"to":3}');
+  check('lists from before are upgraded', admin(old, 'migrate') === '{"from":1,"to":4}');
   check('with everyone kept, and nobody allowed to invite yet', runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), 'SELECT name, is_admin, can_invite FROM people ORDER BY id'));`, { DB: old }) === '[{"name":"Ann","is_admin":1,"can_invite":0},{"name":"Ben","is_admin":0,"can_invite":0}]');
   await call(s, 'logout', {}, W);
   check('signing out works', (await call(s, 'sync', {}, W)).status === 401);

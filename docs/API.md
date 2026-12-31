@@ -77,11 +77,14 @@ message. Keep the names with the edit when it is made: after a restore the rows 
 `list_ids` in every reply holds all the lists this person may see now, changed or not. A list that is missing is no longer shared with them:
 take it and its items off the phone, and leave its screen if it is open. Waiting edits to it stay, and are answered `gone`.
 
-`shared` is `me` (nobody else sees it), `everyone`, or `chosen`. A new list is `me`. These two calls need a connection; they are not edits:
+`shared` is `me` (nobody else sees it), `everyone`, or `chosen`. A new list is `me`. These calls need a connection; they are not edits:
 
 - `lists/sharing {"id"}` returns `{"shared", "maker": "Ann", "can_change", "people": [{"id", "name", "sees"}]}`. `people` is everyone when
   `can_change` is true, and otherwise only those who see the list.
-- `lists/share {"id", "with"}`, where `with` is `"me"`, `"everyone"` or a list of people's ids. Only its maker may, or an admin who sees it
+- It also returns `others_add`: whether the maker lets the others on the list add people. `can_add` is the people `[{"id", "name"}]` this person
+  may add that way, or `null` if they may not. Someone with `can_change` uses `lists/share` instead.
+- `lists/add-people {"id", "people"}`, with a list of people's ids, adds them and takes nobody off. `403 not_your_list` if the maker does not allow it.
+- `lists/share {"id", "with", "others_add"}` changes what is given of the two; `others_add` is `true` or `false`, and `"me"` turns it off. In it, `with` is `"me"`, `"everyone"` or a list of people's ids. Only its maker may, or an admin who sees it
   if the maker was removed; others get `403 not_your_list`. Send waiting edits first, or a list just made is not known yet. Then sync.
 
 A list that is not shared with this person gets the same answers as one that does not exist: `404 no_list` here, `gone` for an edit.

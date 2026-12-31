@@ -52,6 +52,22 @@ try {
   check('the maker sees everyone to choose from', choice.can_change && JSON.stringify(choice.people.map(p => [p.name, p.sees])) === '[["Ann",true],["Ben",true],["Cat",false]]', choice);
   check('nonsense is refused', (await share('Ann', L, 'nobody')).status === 422 && (await share('Ann', L, [7])).status === 422);
 
+  // The maker may let the others add people. They can do nothing else to who sees it.
+  const set = (n, more) => call(s, 'lists/share', { id: L, ...more }, tokens[n]), add = (n, list, people) => call(s, 'lists/add-people', { id: list, people }, tokens[n]), page = n => call(s, 'lists/sharing', { id: L }, tokens[n]);
+  check('until the maker allows it nobody else can add people', choice.others_add === false && seen.can_add === null && (await add('Ben', L, [who.Cat])).status === 403 && !await has(cat, L));
+  check('nor allow it themselves', (await set('Ben', { others_add: true })).status === 403 && (await page('Ann')).others_add === false);
+  check('nonsense is refused there too', (await set('Ann', { others_add: 'yes' })).status === 422 && (await set('Ann', {})).status === 422 && (await add('Ann', L, [])).status === 422 && (await add('Ann', L, 'everyone')).status === 422);
+  check('the maker allows it, and who sees it stays', (await set('Ann', { others_add: true })).ok && JSON.stringify((await page('Ann')).people.map(p => p.sees)) === '[true,true,false]');
+  const may = await page('Ben');
+  check('then the others see whom they can add, apart from who is on it', JSON.stringify(may.can_add) === JSON.stringify([{ id: who.Cat, name: 'Cat' }]) && may.people.map(p => p.name).join() === 'Ann,Ben' && may.can_change === false, may);
+  check('someone who is not on it still learns and does nothing', (await add('Cat', L, [who.Cat])).status === 404 && (await page('Cat')).status === 404);
+  check('one of them adds someone, who gets all of it', (await add('Ben', L, [who.Cat, 'nobody'])).ok && await has(cat, L) && [...cat.items.values()].filter(i => i.list === L).length === 3);
+  check('and everyone on it sees who was added', (await page('Ann')).people.every(p => p.sees) && (await page('Ben')).people.map(p => p.name).join() === 'Ann,Ben,Cat' && (await page('Ben')).can_add.length === 0);
+  check('they can take nobody off, nor share it with everyone', (await share('Ben', L, [who.Ben])).status === 403 && (await share('Ben', L, 'everyone')).status === 403 && (await share('Ben', L, 'me')).status === 403);
+  await set('Ann', { others_add: true }); check('saving only the switch keeps someone added meanwhile', await has(cat, L));
+  await share('Ann', L, 'me'); await share('Ann', L, [who.Ben]);
+  check('Just me turns it off', (await page('Ann')).others_add === false && (await add('Ben', L, [who.Cat])).status === 403 && !await has(cat, L));
+
   // Sharing changes while a phone is offline with unsent edits, there and in another list.
   const own = id();
   await ben.edit([{ type: 'list', target: own, create: true, set: { name: 'Ben’s' } }]); await ben.sync();
@@ -132,7 +148,7 @@ try {
   await mine.getByRole('radio', { name: /^Chosen people/ }).tap();
   await mine.getByRole('checkbox', { name: 'Ben' }).tap();
   const boxes = await mine.locator('.pick').evaluateAll(l => l.filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height));
-  check('every choice is big enough to tap', boxes.length === 6 && boxes.every(b => b >= 44), boxes);
+  check('every choice is big enough to tap', boxes.length === 7 && boxes.every(b => b >= 44), boxes);
   const both4 = async (p, name) => { for (const c of ['light', 'dark']) { await p.emulateMedia({ colorScheme: c }); await p.screenshot({ path: `${shots}/${name}-${c}.png` }); } await p.emulateMedia({ colorScheme: 'light' }); };
   await both4(mine, '10-sharing-phone');
   await mine.setViewportSize(big.viewport); await both4(mine, '10-sharing-laptop'); await mine.setViewportSize(iphone.viewport);
@@ -145,6 +161,18 @@ try {
   check('and change nothing', await his.getByRole('radio').count() === 0 && await his.getByRole('button', { name: 'Save' }).count() === 0 && (await his.locator('#screen li').allInnerTexts()).join() === 'Ann,Ben');
   await both4(his, '12-sharing-read-only-laptop');
   await go(his, 'Back to list'); await his.getByRole('checkbox', { name: 'Cake' }).waitFor();
+  // Ann lets the others add people, and Ben adds Cat.
+  await sharing(mine); await mine.getByRole('checkbox', { name: /^They can add people too/ }).tap(); await both4(mine, '16-others-add-phone'); await go(mine, 'Save');
+  await ok('the maker lets the others add people', () => mine.getByText('Saved. Shared with: Chosen people').waitFor());
+  await sharing(mine); await mine.getByRole('checkbox', { name: /^They can add people too/, checked: true }).waitFor(); // open while Ben adds someone
+  await sharing(his); await ok('who then get names to choose from', () => his.getByText('You can add people to it, but not take anyone off.').waitFor());
+  await go(his, 'Add'); await ok('and are told to choose', () => his.getByText('Choose at least one person.').waitFor());
+  await his.locator('.pick').filter({ hasText: 'Cat' }).click(); await both4(his, '17-add-people-laptop'); await his.getByRole('button', { name: 'Add', exact: true }).click();
+  await ok('it says who was added', () => his.getByText('Added Cat.').waitFor());
+  await go(mine, 'Save'); await mine.getByText('Saved. Shared with: Chosen people').waitFor(); await sharing(his);
+  await ok('and a Save by the maker, who had not seen that, keeps Cat', async () => { await his.locator('#screen li').filter({ hasText: 'Cat' }).waitFor(); });
+  await his.getByRole('checkbox').first().check(); let asked = 0; his.once('dialog', d => { asked++; d.accept(); }); await go(his, 'Back to list'); await his.getByRole('checkbox', { name: 'Cake' }).waitFor();
+  check('leaving with someone ticked asks first', asked === 1);
   await sharing(mine); await mine.getByRole('radio', { name: /^Just me/ }).tap(); await go(mine, 'Save');
   await ok('taken away while open: the screen says so', () => his.getByText('It may be new, or no longer shared with you.').waitFor());
   await go(his, 'All lists'); check('and it is gone from the lists', await his.getByRole('button', { name: /^Birthday/ }).count() === 0);
