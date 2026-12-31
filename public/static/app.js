@@ -677,14 +677,15 @@ async function settingsScreen(from) {
   let drawn = false, box, last = 0, asking = false;
   const draw = act(async () => {
     const here = location.hash, mine = ++last;
-    const [{ devices }, people, mail] = await Promise.all([api('devices'), me.is_admin ? api('people').then(r => r.people) : null, api('email')]).catch(e => {
+    const [{ devices }, { people, mail_failed: failed } = {}, mail] = await Promise.all([api('devices'), me.is_admin ? api('people') : {}, api('email')]).catch(e => {
       if (drawn || e.status === 401) throw e;
       rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => settingsScreen(from) }, 'Try again'));
       return [{}];
     });
     if (!devices || location.hash !== here || mine !== last) return; // a slow answer must not wipe what is typed since
     drawn = true; box = canInvite(me);
-    rest.replaceChildren(...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)', mail.can_send && p.joined ? h('small', { class: 'soft' }, h('br'), p.has_email ? 'Email added' : 'No email yet') : null),
+    rest.replaceChildren(...(failed ? [h('p', { class: 'error' }, 'InkLists can’t send email.'), h('p', {}, `Last tried ${new Date(failed.at).toLocaleString()}. ${failed.why}. Until it works again, help someone who forgot their password with Manage, New password link. If the mailbox has a new password, run mail-setup on the server again.`)] : []),
+      ...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)', mail.can_send && p.joined ? h('small', { class: 'soft' }, h('br'), p.has_email ? 'Email added' : 'No email yet') : null),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
     addRow('Username for someone new', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)].filter(Boolean) : []),
     ...emailPart(mail), h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,

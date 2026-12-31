@@ -9,19 +9,32 @@ namespace InkLists;
  */
 final class Mail
 {
+    private const NO_SUCH_ADDRESS = 1; // refused because of who it is for: the mailbox itself works
     private const SECONDS = 12; // for all of it: a phone waits 15 for an answer
 
-    private function __construct(private readonly array $to) {}
+    private function __construct(private readonly array $to, private readonly string $failed) {}
 
     private static function file(string $database): string
     {
         return dirname($database) . '/mail.json';
     }
 
+    /** When the mailbox last let us down, and at what step, until an email goes out again. */
+    private static function failedFile(string $database): string
+    {
+        return dirname($database) . '/mail-failed.json';
+    }
+
+    /** For admins: nobody else would hear that people wait for emails that never come. @return ?array{at: int, why: string} */
+    public static function failed(string $database): ?array
+    {
+        return json_decode((string)@file_get_contents(self::failedFile($database)), true);
+    }
+
     public static function open(string $database): ?self
     {
         $file = self::file($database);
-        return is_file($file) ? new self(json_decode((string)file_get_contents($file), true, 4, JSON_THROW_ON_ERROR)) : null;
+        return is_file($file) ? new self(json_decode((string)file_get_contents($file), true, 4, JSON_THROW_ON_ERROR), self::failedFile($database)) : null;
     }
 
     /** Signs in to the mailbox first, and saves the settings only if that works. Sends nothing. */
@@ -31,18 +44,21 @@ final class Mail
             throw new \RuntimeException('Give the mail server, such as smtp.example.com, the mailbox address and its password');
         }
         $settings = ['host' => $host, 'address' => $address, 'password' => $password, 'site' => $site];
-        (new self($settings))->talk(null);
+        (new self($settings, self::failedFile($database)))->talk(null);
         $file = self::file($database);
         $old = umask(0077);
         file_put_contents("{$file}.part", json_encode($settings, JSON_THROW_ON_ERROR));
         umask($old);
         rename("{$file}.part", $file);
+        @unlink(self::failedFile($database));
     }
 
     public static function turnOff(string $database): void
     {
-        if (is_file(self::file($database))) {
-            unlink(self::file($database));
+        foreach ([self::file($database), self::failedFile($database)] as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
         }
     }
 
@@ -59,11 +75,20 @@ final class Mail
     public function send(string $address, string $subject, string $text): void
     {
         $from = $this->to['address'];
-        $this->talk([$address, implode("\r\n", [
+        $letter = [$address, implode("\r\n", [
             "From: InkLists <{$from}>", "To: <{$address}>", "Subject: {$subject}", 'Date: ' . gmdate('D, d M Y H:i:s') . ' +0000',
             'Message-ID: <' . bin2hex(random_bytes(16)) . strrchr($from, '@') . '>', 'Auto-Submitted: auto-generated',
             'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '',
-            chunk_split(base64_encode(str_replace("\n", "\r\n", $text)))])]);
+            chunk_split(base64_encode(str_replace("\n", "\r\n", $text)))])];
+        try {
+            $this->talk($letter);
+        } catch (\RuntimeException $e) {
+            if ($e->getCode() !== self::NO_SUCH_ADDRESS) {
+                file_put_contents($this->failed, json_encode(['at' => Db::nowMs(), 'why' => $e->getMessage()], JSON_THROW_ON_ERROR), LOCK_EX);
+            }
+            throw $e;
+        }
+        @unlink($this->failed);
     }
 
     /** @param ?array{string, string} $letter who it is for and the whole message; null only signs in */
@@ -89,7 +114,7 @@ final class Mail
                 $reply = microtime(true) < $end ? (string)@fgets($line, 2048) : '';
             } while (($reply[3] ?? '') === '-');
             if ((int)$reply !== $want) {
-                throw new \RuntimeException("The mail server said no at {$step} (" . (int)$reply . ')');
+                throw new \RuntimeException("The mail server said no at {$step} (" . (int)$reply . ')', $step === 'receiver' && $reply[0] === '5' ? self::NO_SUCH_ADDRESS : 0);
             }
         };
         try {

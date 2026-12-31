@@ -1,7 +1,7 @@
 // Adding an address and getting back in by email, in Safari's engine at iPhone size. No email leaves this computer.
 import { mkdirSync } from 'node:fs';
 import { webkit } from 'playwright';
-import { startServer, check, finish, person, pretendMail, runPhp, unhurried } from './lib.mjs';
+import { startServer, call, check, finish, person, pretendMail, runPhp, unhurried } from './lib.mjs';
 
 const s = await startServer(), mail = await pretendMail(s);
 const freely = () => runPhp(`InkLists\\Db::open(getenv('DB'))->exec('DELETE FROM login_attempts');`, { DB: s.db }); // as if the hour had passed
@@ -15,7 +15,7 @@ try {
   const forgot = async p => { await press(p, 'Forgot password?'); await p.waitForTimeout(600); };
   const press = (p, name) => p.getByRole('button', { name, exact: true }).click(), job = async (name, work) => { try { await work(); check(name, true); } catch (e) { check(name, false, e.message.slice(0, 600)); } };
   const must = (ok, why) => { if (!ok) throw new Error(why); };
-  await mail.setUp(); await person(s, 'Ann', true); await person(s, 'Cat'); mkdirSync('test-results', { recursive: true });
+  await mail.setUp(); const ann = await person(s, 'Ann', true); await person(s, 'Cat'); mkdirSync('test-results', { recursive: true });
   const p = await page(); await p.goto('/');
   await job('someone adds their address in Settings', async () => {
     await p.getByLabel('Username', { exact: true }).fill('Cat'); await p.getByLabel('Password', { exact: true }).fill('Cat-password'); await press(p, 'Sign in');
@@ -42,6 +42,12 @@ try {
     await r.getByLabel('Username', { exact: true }).fill('Ann'); await r.getByLabel('Password', { exact: true }).fill('Ann-password'); await press(r, 'Sign in'); await press(r, 'Settings');
     await r.getByRole('listitem').filter({ hasText: 'Cat' }).filter({ hasText: 'Email added' }).first().waitFor(); must(!(await r.locator('main').innerText()).includes('home.test'), 'the address shows'); await r.screenshot({ path: 'test-results/email-admin.png', fullPage: true });
     await press(q, 'Settings'); await press(q, 'Remove email'); await q.getByText('Not added yet.').waitFor();
+  });
+  await job('an admin is told when the mailbox stops working, and when it works again', async () => {
+    freely(); mail.refuse = 'AUTH'; await call(s, 'email/change', { email: 'ann@home.test', password: 'Ann-password' }, ann);
+    await press(r, 'All lists'); await press(r, 'Settings'); await r.getByText('InkLists can’t send email.').waitFor(); await r.getByText('said no at sign-in (550)').waitFor(); await r.screenshot({ path: 'test-results/email-failed.png' });
+    await press(q, 'All lists'); await press(q, 'Settings'); await q.getByRole('heading', { name: 'Your email' }).waitFor(); must(await q.getByText('can’t send email').count() === 0, 'someone else sees it too');
+    mail.refuse = null; await mail.command(['mail-test', 'ann@home.test']); await press(r, 'All lists'); await press(r, 'Settings'); await r.getByRole('heading', { name: 'Your email' }).waitFor(); must(await r.getByText('can’t send email').count() === 0, 'it still says so');
   });
   await mail.command(['mail-off']);
   await job('without a mailbox the forgot page says what to do instead', async () => {

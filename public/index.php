@@ -171,7 +171,7 @@ try {
             (new Sharing($pdo))->change($me, $text('id'), $in['with'] ?? null);
             reply(['ok' => true]);
         case '/api/v1/people':
-            reply(['ok' => true, 'people' => $auth->people($me)]);
+            reply(['ok' => true, 'people' => $auth->people($me), 'mail_failed' => Mail::failed((string)getenv('INKLISTS_DB'))]);
         case '/api/v1/people/add':
             reply(['ok' => true, 'person' => $auth->inviteNew($me, $text('name'))]);
         case '/api/v1/people/can-invite':

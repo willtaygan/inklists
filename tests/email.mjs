@@ -43,6 +43,11 @@ try {
   mail.refuse = 'RCPT'; freely();
   const no = await change('gone@home.test', 'Ben-password');
   check('an address the mail server refuses is told at once', no.error === 'not_sent' && (await call(s, 'email', {}, B)).waiting === null, no); mail.refuse = null;
+  const failed = async () => (await call(s, 'people', {}, A)).mail_failed;
+  check('which is no fault of the mailbox, so admins hear nothing', await failed() === null);
+  mail.refuse = 'MAIL'; freely(); await change('ben2@home.test', 'Ben-password'); const told = await failed(); mail.refuse = null;
+  check('a mailbox that refuses to send is told to admins, without the address', /sender \(550\)/.test(told?.why) && Math.abs(told.at - Date.now()) < 5000 && !JSON.stringify(told).includes('home.test'), told);
+  await mail.setUp(); check('until it works again', await failed() === null);
   check('the log does not hold the address', /inklists mail: .*receiver \(550\)/.test(s.log()) && !s.log().includes('home.test'), s.log().match(/.*mail.*/g));
 
   // The link

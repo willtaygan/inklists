@@ -5,7 +5,7 @@ set -euo pipefail
 (( EUID == 0 )) || { echo 'uninstall: run with sudo.' >&2; exit 1; }
 ! grep -q '^# >>> inklists' /etc/caddy/Caddyfile || { echo 'uninstall: run caddy-site.sh remove first.' >&2; exit 1; }
 systemctl disable -q --now inklists-nightly.timer || true
-rm -f /etc/systemd/system/inklists-nightly.{service,timer} /etc/logrotate.d/inklists /etc/php/8.3/fpm/pool.d/inklists.conf /usr/local/sbin/inklists-admin /etc/inklists.conf /var/lib/inklists/data/mail.json{,.part}
+rm -f /etc/systemd/system/inklists-nightly.{service,timer} /etc/logrotate.d/inklists /etc/php/8.3/fpm/pool.d/inklists.conf /usr/local/sbin/inklists-admin /etc/inklists.conf /var/lib/inklists/data/mail{.json,.json.part,-failed.json}
 systemctl daemon-reload
 if compgen -G '/etc/php/8.3/fpm/pool.d/*.conf' >/dev/null; then
     php-fpm8.3 -t && systemctl reload php8.3-fpm || echo 'uninstall: PHP was not reloaded, because of the problem above. Your other PHP sites still run as they were.' >&2
