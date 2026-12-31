@@ -604,7 +604,7 @@ async function sharingScreen(id) {
   const saving = async (call, body, done) => {
     try {
       unsavedChoice = 'sent'; addStep();
-      await inTurn(id, () => api(call, { id, ...body }));
+      if (call) await inTurn(id, () => api(call, { id, ...body }));
     } catch (e) {
       if (e.status === 401) return signedOut(since);
       if (e.status && f.isConnected) unsavedChoice = chosen() !== first; // it said no
@@ -640,8 +640,9 @@ async function sharingScreen(id) {
     const data = new FormData(f), choice = data.get('with'), people = data.getAll('person');
     if (choice === 'chosen' && !people.length) throw new Error('Choose at least one person, or Just me.');
     // Who sees it goes along only if that was changed: someone else may have added a person since this page was opened.
-    const same = who() === whoFirst && choice === 'chosen';
-    await saving('lists/share', { ...(same ? {} : { with: choice === 'chosen' ? people : choice }), ...(choice === 'chosen' && (same || lets.checked !== now.others_add) ? { others_add: lets.checked } : {}) },
+    // The switch too: it may have been changed on another device.
+    const same = who() === whoFirst && choice === 'chosen', flipped = choice === 'chosen' && lets.checked !== now.others_add;
+    await saving(same && !flipped ? null : 'lists/share', { ...(same ? {} : { with: choice === 'chosen' ? people : choice }), ...(flipped ? { others_add: lets.checked } : {}) },
       heard => heard ? `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}` : 'Saved.');
   }, 'Save', h('div', { role: 'radiogroup', 'aria-label': 'Who sees this list' }, Object.entries(SHARED).filter(([value]) => others.length || value !== 'chosen').map(([value, [title, about]]) =>
     pick('radio', value, now.shared === value, title, h('small', { class: 'soft' }, about)))), names);

@@ -176,7 +176,7 @@ class InkLists : Application() {
      * Goes on if the person leaves the page meanwhile: the server may do it all the same, and then this phone has to hear of it.
      * Returns whether this phone has heard since who sees the list; if not, its copy may still say the old thing.
      */
-    suspend fun share(list: String, with: JsonElement?, othersAdd: Boolean? = null): Boolean = saving { server, token -> api.share(server, token, list, with, othersAdd) }
+    suspend fun share(list: String, with: JsonElement?, othersAdd: Boolean? = null): Boolean = saving { server, token -> if (with != null || othersAdd != null) api.share(server, token, list, with, othersAdd) }
     suspend fun addPeople(list: String, people: List<String>): Boolean = saving { server, token -> api.addPeople(server, token, list, people) }
     private suspend fun saving(call: suspend (String, String) -> Unit): Boolean = scope.async { asks.withLock { asking(call); syncNow(); if (!store.view.value.meta.signedIn) throw Refused(401, "signed_out", SIGNED_OUT); problem.isEmpty() } }.await()
     /** Goes on if Android closes the screen meanwhile. Throws Refused, with words to show. */

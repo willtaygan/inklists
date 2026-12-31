@@ -171,6 +171,9 @@ try {
   await ok('it says who was added', () => his.getByText('Added Cat.').waitFor());
   await go(mine, 'Save'); await mine.getByText('Saved. Shared with: Chosen people').waitFor(); await sharing(his);
   await ok('and a Save by the maker, who had not seen that, keeps Cat', async () => { await his.locator('#screen li').filter({ hasText: 'Cat' }).waitFor(); });
+  const day = (await call(s, 'sync', {}, tokens.Ann)).lists.find(l => l.name === 'Birthday').id, lets = async () => (await call(s, 'lists/sharing', { id: day }, tokens.Ann)).others_add;
+  await sharing(mine); await mine.getByRole('checkbox', { name: /^They can add people too/, checked: true }).waitFor(); await call(s, 'lists/share', { id: day, others_add: false }, tokens.Ann);
+  await go(mine, 'Save'); await mine.getByText('Saved. Shared with: Chosen people').waitFor(); check('nor does it put the switch back that was changed on another device', await lets() === false); await call(s, 'lists/share', { id: day, others_add: true }, tokens.Ann);
   await his.getByRole('checkbox').first().check(); let asked = 0; his.once('dialog', d => { asked++; d.accept(); }); await go(his, 'Back to list'); await his.getByRole('checkbox', { name: 'Cake' }).waitFor();
   check('leaving with someone ticked asks first', asked === 1);
   await sharing(mine); await mine.getByRole('radio', { name: /^Just me/ }).tap(); await go(mine, 'Save');

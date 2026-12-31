@@ -171,6 +171,9 @@ class JourneyTest {
         kotlinx.coroutines.runBlocking { app.addPeople(groceries, app.sharing(groceries).people.filter { it.name == "C" }.map { it.id }) }
         back(); see("Chosen people"); settle(); phone.onNode(lets).performScrollTo().assertIsOff(); settle(); box("C").performScrollTo().assertIsOn(); press("Save"); see("Saved. Shared with: Chosen people.")
         press("Shared with"); see("Also people who join later."); settle(); box("C").performScrollTo().assertIsOn()
+        // The switch is changed on another device: saving this page as it was leaves that alone.
+        kotlinx.coroutines.runBlocking { app.share(groceries, null, true) }; press("Save"); see("Saved. Shared with: Chosen people.")
+        press("Shared with"); see("Also people who join later."); settle(); phone.onNode(lets).performScrollTo().assertIsOn()
         settle(); phone.onNode(hasText("Everyone") and hasClickAction()).performScrollTo(); press("Everyone"); press("Save"); see("Saved. Shared with: Everyone.")
     }
     /** The everyday jobs from start to finish, pressing only words that are on the page. */

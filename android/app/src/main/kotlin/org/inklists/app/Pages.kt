@@ -381,7 +381,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         // A choice not saved yet stays, each part by itself: someone may have been added meanwhile.
         val ticked = s.canAdd?.map { it.id }?.filter { it in chosen && adds != null }
         if (!flipped) lets = s.othersAdd
-        if (ticked != null) chosen = ticked else if (!other || !s.canChange) { with = s.shared; chosen = s.people.filter { it.sees }.map { it.id } }
+        if (ticked != null) { with = s.shared; chosen = ticked } else if (!other || !s.canChange) { with = s.shared; chosen = s.people.filter { it.sees }.map { it.id } }
         now = s; inviting = false
     } }
     LaunchedEffect(Unit) { if (now == null || inviting) load() }
@@ -400,7 +400,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
         if (with == "chosen" && people.isEmpty()) { error = Say("Choose at least one person, or Just me."); return }
         ask {
             sent = true
-            val heard = app.share(id, if (with != "chosen") JsonPrimitive(with) else if (other) JsonArray(people.map { JsonPrimitive(it) }) else null, if (with == "chosen" && (flipped || !other)) lets else null) // unchanged people are not sent: someone may have added one since
+            val heard = app.share(id, if (with != "chosen") JsonPrimitive(with) else if (other) JsonArray(people.map { JsonPrimitive(it) }) else null, if (flipped) lets else null) // unchanged people are not sent: someone may have added one since
             nav.backFrom(here); app.notice = if (heard) "Saved. Shared with: ${SHARED.getValue(app.store.view.value.lists[id]?.shared ?: "me")[0]}." else "Saved." // as the server has it: a chosen person may be gone by now
         }
     }
