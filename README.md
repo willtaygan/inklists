@@ -83,7 +83,7 @@ again if InkLists moves to another address, because the links hold it.
 If these emails land in spam, look at the domain of the mailbox: whoever runs its email tells you which SPF and DKIM records to add to its DNS. Add a
 DMARC record too, starting with `v=DMARC1; p=none`. In Gmail, "Show original" on the test email says whether all three pass.
 
-Then each person adds their own address in the web app: Settings, Your email. It asks for their InkLists password, and for a code sent to
+Someone new can give their address when they open their invite link. Anyone else adds it in the web app: Settings, Your email. It asks for their InkLists password, and for a code sent to
 the address. An admin sees who has added one, not the address, and
 is told in Settings when InkLists cannot send. The link in the email works once, for an hour, and signs out that person's other
 devices. "Forgot password?" says the same whether or not there is such a person or address. At most 3 emails an hour go to one person, and 60 a

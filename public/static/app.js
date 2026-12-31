@@ -379,8 +379,8 @@ async function accept(invite, name, password) {
 async function welcome(invite) {
   show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your link…'));
   const here = location.hash, user = () => signedIn() ? store.meta.me.name : null;
-  let name, reset;
-  try { ({ name, reset } = await api('invite/check', { invite })); } catch (e) {
+  let name, reset, can_send;
+  try { ({ name, reset, can_send } = await api('invite/check', { invite })); } catch (e) {
     if (location.hash !== here) return;
     const on = link('', '#/');
     refresh = () => { write(on, user() ? 'Open my lists' : 'Go to sign in'); };
@@ -401,14 +401,36 @@ async function welcome(invite) {
   };
   refresh();
   show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Your username is ', h('strong', {}, name), '. ', reset ? 'Choose a new password. Your other devices will be signed out.' : 'Choose a password. Later you will sign in with both.'), form(
-    async ({ password, again }) => {
+    async ({ password, again, email }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
       await enter(() => accept(invite, name, password));
+      email = email?.trim();
+      const { since, me } = store.meta;
+      if (!email || !signedIn() || me.name !== name) return;
+      // They are in by now, so a problem with the address is only told, not something to do the page over for.
+      try { await api('email/change', { email, password }); } catch (e) { return say(`Your email address was not saved. ${e.message} You can add it in Settings.`); }
+      if (store.meta.since === since && !dialog.open) askCode(email);
     }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
     passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
-    passwordBox('The same password again', { name: 'again', autocomplete: 'new-password' })));
+    passwordBox('The same password again', { name: 'again', autocomplete: 'new-password' }),
+    can_send && !reset ? h('label', {}, 'Email address (optional)', h('input', { name: 'email', type: 'email', autocomplete: 'email', maxlength: 254 }), h('small', { class: 'soft' }, 'Only for a link when you forget your password.')) : ''));
 }
+
+/** In a box of its own. Being signed out meanwhile closes it. */
+const inBox = work => {
+  const { since } = store.meta;
+  return async values => { const f = dialog.firstChild; try { await work(values, () => dialog.open && dialog.firstChild === f); } catch (e) { if (e.status === 401) return signedOut(since); throw e; } };
+};
+const cancel = () => h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Cancel'));
+/** The code that was sent to someone's own address. Cancel is no loss: Settings asks for it too. @param draw shows the address where this was opened from */
+const askCode = (address, draw = () => {}) => ask(h('h2', {}, 'Type the code'), h('p', {}, `It was sent to ${address}, and works for 1 hour. It may be in the spam folder.`), form(inBox(async ({ code }, open) => {
+  try { await api('email/confirm', { code }); } catch (e) { // the answer to an earlier try may have been lost
+    if (e.status !== 410 || (await api('email')).email !== address) { draw(); throw e; }
+  }
+  if (open()) close();
+  draw(); say('Your email address is saved.');
+}), 'Save', h('label', {}, 'Code of 6 digits', h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 12 }))), cancel());
 
 /** Text that is too long is not cut off without a word: the browser says so by the box, and all of it stays there. */
 function limit(box, max) {
@@ -722,25 +744,15 @@ async function settingsScreen(from) {
   /** Your own address, for a forgotten password. It counts once the code sent to it comes back. */
   const emailPart = ({ email, waiting, can_send }) => !can_send && !email ? [] : [h('h2', {}, 'Your email'),
     h('p', {}, email ?? 'Not added yet.', h('br'), h('small', { class: 'soft' }, 'Only for a link when you forget your password.')),
-    waiting && can_send ? h('p', {}, `A code was sent to ${waiting}. `, h('button', { class: 'link', onclick: () => askCode(waiting) }, 'Type the code')) : null,
+    waiting && can_send ? h('p', {}, `A code was sent to ${waiting}. `, h('button', { class: 'link', onclick: () => askCode(waiting, draw) }, 'Type the code')) : null,
     h('div', { class: 'bar' }, can_send ? h('button', { class: 'link', onclick: askEmail }, email || waiting ? 'Change email' : 'Add email') : null,
       email ? h('button', { class: 'link', onclick: act(async () => { if (confirm('Remove your email address? If you forget your password, you then have to ask for a link.')) { await api('email/remove'); draw(); } }) }, 'Remove email') : null)].filter(Boolean);
-  /** In a box of its own. Being signed out meanwhile closes it. */
-  const inBox = work => async values => { const f = dialog.firstChild; try { await work(values, () => dialog.open && dialog.firstChild === f); } catch (e) { if (e.status === 401) return signedOut(since); throw e; } };
-  const cancel = () => h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Cancel'));
   const askEmail = () => ask(h('h2', {}, 'Your email'), form(inBox(async ({ email, password }, open) => {
     try { await api('email/change', { email, password }); } finally { draw(); } // also without an answer: the code may have been sent
-    if (open()) askCode(email.trim());
+    if (open()) askCode(email.trim(), draw);
   }), 'Send me a code', h('input', { name: 'name', autocomplete: 'username', value: me.name, readonly: true, hidden: true }), // whose password it is, for the phone that keeps it
   h('label', {}, 'Email address', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 254 })),
   passwordBox('Your InkLists password', { name: 'password', autocomplete: 'current-password' })), cancel());
-  const askCode = address => ask(h('h2', {}, 'Type the code'), h('p', {}, `It was sent to ${address}, and works for 1 hour. It may be in the spam folder.`), form(inBox(async ({ code }, open) => {
-    try { await api('email/confirm', { code }); } catch (e) { // the answer to an earlier try may have been lost
-      if (e.status !== 410 || (await api('email')).email !== address) { draw(); throw e; }
-    }
-    if (open()) close();
-    draw(); say('Your email address is saved.');
-  }), 'Save', h('label', {}, 'Code of 6 digits', h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 12 }))), cancel());
   const person = p => menu(p.name,
     [p.joined ? 'New password link' : 'New invite link', p.joined ? 'If they forgot it. Using the link signs out their other devices.' : 'The link you sent before stops working.',
       act(async () => share(p, (await api('people/invite', { id: p.id })).invite))],

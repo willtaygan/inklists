@@ -118,7 +118,7 @@ try {
 
     switch ($path) {
         case '/api/v1/invite/check':
-            reply(['ok' => true] + $auth->checkInvite($text('invite')));
+            reply(['ok' => true, 'can_send' => Mail::open((string)getenv('INKLISTS_DB')) !== null] + $auth->checkInvite($text('invite')));
         case '/api/v1/invite/accept':
             $signedIn($auth->acceptInvite($text('invite'), $text('password'), $kind, $text('device')));
         case '/api/v1/login':

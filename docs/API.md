@@ -11,7 +11,7 @@ phone's secure storage and send it as `Authorization: Bearer <token>`. It lasts 
 
 `invite/accept` with `{"invite", "password", "kind": "app", "device"}` does the same for a first sign-in. The invite is the part
 after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it is, and `reset`: true when
-that person had a password before, so this link is for a new one. `logout` ends this device's token.
+that person had a password before, so this link is for a new one, and `can_send`: true when InkLists can send email, so a new person can be asked for an address. `logout` ends this device's token.
 
 `401 signed_out` on any call means the token is finished: take the lists off the phone and ask for the password. Keep unsent edits
 only for the same person, and ask before signing out, or somebody else's sign-in, drops them or refused edits not read yet. Do not sync

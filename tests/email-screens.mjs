@@ -53,10 +53,30 @@ try {
     await press(q, 'All lists'); await press(q, 'Settings'); await q.getByRole('heading', { name: 'Your email' }).waitFor(); must(await q.getByText('can’t send email').count() === 0, 'someone else sees it too');
     mail.refuse = null; await mail.command(['mail-test', 'ann@home.test']); await press(r, 'All lists'); await press(r, 'Settings'); await r.getByRole('heading', { name: 'Your email' }).waitFor(); must(await r.getByText('can’t send email').count() === 0, 'it still says so');
   });
+  // Joining: the address is asked for with the password, and nobody has to give one
+  const { person: joiner } = await call(s, 'people/add', { name: 'Dee' }, ann), join = async (invite, email) => {
+    const j = await page(); await j.goto(`/#invite=${invite}`); await j.getByLabel(/^New password/).fill('Join-password'); await j.getByLabel('The same password again').fill('Join-password');
+    if (email) await j.getByLabel(/^Email address/).fill(email); return j;
+  }, inLists = j => j.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+  await job('someone new gives an address while joining, and it counts after the code', async () => {
+    freely(); const j = await join(joiner.invite, 'dee@home.test'); await j.screenshot({ path: 'test-results/email-joining.png', fullPage: true }); await press(j, 'Save and open my lists');
+    await j.getByRole('heading', { name: 'Type the code' }).waitFor(); await j.screenshot({ path: 'test-results/email-joining-code.png' }); await inLists(j);
+    await j.getByLabel('Code of 6 digits').fill(codeIn(mail.letters.findLast(l => l.to === 'dee@home.test'))); await press(j, 'Save'); await j.getByText('Your email address is saved.').waitFor();
+    await press(j, 'Settings'); await j.locator('main').getByText('dee@home.test').waitFor();
+    const { invite } = await call(s, 'people/invite', { id: joiner.id }, ann), again = await join(invite); must(await again.getByLabel(/^Email address/).count() === 0, 'a new password link asks for it too');
+  });
+  await job('without one they just get in', async () => {
+    const j = await join((await call(s, 'people/add', { name: 'Eli' }, ann)).person.invite); await press(j, 'Save and open my lists'); await inLists(j); await j.waitForTimeout(700); must(await j.locator('dialog[open]').count() === 0, 'it asks for a code');
+  });
+  await job('when the email cannot be sent they still get in, and are told', async () => {
+    freely(); mail.refuse = 'RCPT'; const j = await join((await call(s, 'people/add', { name: 'Fay' }, ann)).person.invite, 'fay@home.test'); await press(j, 'Save and open my lists'); await inLists(j);
+    await j.getByText(/^Your email address was not saved\..*You can add it in Settings\.$/).waitFor(); mail.refuse = null;
+  });
   await mail.command(['mail-off']);
   await job('without a mailbox the forgot page says what to do instead', async () => {
     freely(); const z = await page(); await z.goto('/#/forgot'); await z.getByLabel('Username').fill('Cat'); await press(z, 'Email me a link'); await z.getByText('This InkLists cannot send email.').waitFor();
     await press(q, 'All lists'); await press(q, 'Settings'); await q.getByRole('heading', { name: 'Signed-in devices' }).waitFor(); must(await q.getByRole('heading', { name: 'Your email' }).count() === 0, 'it still asks for an address');
+    const j = await join((await call(s, 'people/add', { name: 'Gus' }, ann)).person.invite); must(await j.getByLabel(/^Email address/).count() === 0, 'joining asks for an address');
   });
   check('no secret is in the log', !/invite=|home\.test|mailbox-secret|[0-9a-f]{48}/.test(s.log()));
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
