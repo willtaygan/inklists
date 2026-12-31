@@ -789,11 +789,12 @@ async function settingsScreen(from) {
 
 // ---- Start ----
 let newer = false, touched = false;
+/** Something is open or filled in, also by a password manager, that a reload would lose. */
+const busy = () => dialog.open || [...document.querySelectorAll('input')].some(i => i.value && !i.readOnly);
 for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => { touched = true; }, { capture: true, once: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hidePasswords(); return clearTimeout(timer); }
-  const typed = [...document.querySelectorAll('input')].some(i => i.value && !i.readOnly);
-  if (newer && !dialog.open && !typed) return location.reload(); // an updated app arrived while this was out of sight
+  if (newer && !busy()) return location.reload(); // an updated app arrived while this was out of sight
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
   pump();
   recheckMail(); // the link may have been opened in between
@@ -803,7 +804,7 @@ if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     newer = had;
-    if (newer && !touched) location.reload(); // just opened, and nothing done yet: show the new version now
+    if (newer && !touched && !busy()) location.reload(); // just opened, and nothing done yet: show the new version now
   });
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
