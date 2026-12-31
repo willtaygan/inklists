@@ -12,6 +12,17 @@ Shared lists for a household, on your own server. Works in the browser on phones
 - One small PHP and SQLite app: no build step, no tracking, and no outside services except that mailbox.
 - A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, is in beta: see [`android/`](android/README.md).
 
+## What you need
+
+InkLists is not a service you can sign up for. Each household runs its own, so you, or someone you know, need:
+
+- **A server** of your own, such as a small rented one, that you can sign in to and run commands on. See Install below.
+- **A web address** for it, such as `lists.example.com`, in a domain you own.
+- **A mailbox**, only if people should be able to reset a forgotten password by email. See "Email for forgotten passwords" below. Without one,
+  an admin gives them a link.
+
+Everyone else in the household only needs a browser and an invite link from you. The Android app is optional, and signs in to that same server.
+
 **Who can invite.** An admin, which is whoever installed it. An admin can let others invite new people too: Settings, People, Manage,
 Can invite other people. That allows nothing else: only an admin can remove people, make new password links, sign out other people's
 devices, or invite back someone who was removed. Removing someone also stops the invites they sent that nobody has used yet.
@@ -68,6 +79,9 @@ people's email addresses, the links emailed to them, and which lists let others 
 `sudo inklists-admin mail-test YOU@example.com` sends one email, and `sudo inklists-admin mail-off` stops it all and forgets the mailbox.
 The password is in `/var/lib/inklists/data/mail.json`, which only InkLists and root can read, and in none of the copies. Run `mail-setup`
 again if InkLists moves to another address, because the links hold it.
+
+If these emails land in spam, look at the domain of the mailbox: whoever runs its email tells you which SPF and DKIM records to add to its DNS. Add a
+DMARC record too, starting with `v=DMARC1; p=none`. In Gmail, "Show original" on the test email says whether all three pass.
 
 Then each person adds their own address in the web app: Settings, Your email. It asks for their InkLists password, and for a code sent to
 the address. An admin sees who has added one, not the address, and

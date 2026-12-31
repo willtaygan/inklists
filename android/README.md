@@ -6,6 +6,9 @@ changes when there is one. It talks only to the InkLists server whose address yo
 - `core/`: the phone's half of syncing, in plain Kotlin. The rules are in [`docs/API.md`](../docs/API.md).
 - `app/`: the screens, with [Mudita Mindful Design](https://github.com/mudita/MMD).
 
+**You need an InkLists server first.** The app does nothing without one: there is no shared server to sign up for. Set up your own
+([what you need](../README.md#what-you-need)), or ask the person who runs your family's InkLists for an invite link.
+
 ## Build and test
 
 You need JDK 17 (`JAVA_HOME`), the Android SDK with platform 35 (`ANDROID_HOME`), Node and PHP 8.3. Run these from the top folder of the repository.
