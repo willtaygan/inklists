@@ -41,4 +41,5 @@ Nobody has tried InkLists itself on a real Kompakt yet: it is tested on an Andro
 - What the server could not keep is shown on every page until you press OK, also after a restart.
 - It is always black on white, also when the phone is set to dark.
 - Nothing is sent while the app is closed. Unsent changes are kept and go the next time it is opened with a signal.
-- Inviting people and signing out other devices are done in the web app.
+- People who may invite others can do that in Settings, or from a list's Shared with. It needs a signal, and gives a link to share or copy.
+- New password links, removing people and signing out other devices are done in the web app.

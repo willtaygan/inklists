@@ -5,6 +5,7 @@ import java.net.URL
 
 const val MAX_ITEM = 500
 const val MAX_LIST = 80
+const val MAX_USERNAME = 40
 
 private val blanks = Regex("[\\p{Cc}\\p{Z}\\u180E]+") // spelled out: \s means different things to PHP, Java and Android
 
@@ -50,7 +51,10 @@ fun serverAddress(typed: String, allowLocalHttp: Boolean = false): String {
     return "${url.protocol}://$host" + if (url.port == -1 || url.port == url.defaultPort) "" else ":${url.port}"
 }
 
-class Invite(val server: String, val token: String)
+class Invite(val server: String, val token: String) {
+    /** The link to send, as the web app makes it. [inviteLink] reads it back. */
+    val link get() = "$server/#invite=$token"
+}
 
 /** An invite link: `https://lists.example.com/#invite=<token>`. */
 fun inviteLink(typed: String, allowLocalHttp: Boolean = false): Invite {

@@ -83,6 +83,9 @@ export async function phone({ server, tokens, invite, run, gradle, here, device 
     ok('server: Milk was restored', await has('Milk', { deleted: false }));
     await step('step2a_sharing');
     slow = true; await step('step2c_slowSharing'); slow = false;
+    await step('step2d_inviteSomeone');
+    const people = (await call(server, 'people', {}, tokens.A)).people.filter(p => !p.joined).map(p => p.name);
+    ok('server: Gus and Hal are invited, and nobody else is', ['Gus', 'Hal'].every(n => people.includes(n)) && !people.includes('Ida'));
     await step('step2b_jobs');
     await signal(false);
     await step('step3_offlineEdits');

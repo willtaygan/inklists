@@ -177,6 +177,8 @@ class InkLists : Application() {
      * Returns whether this phone has heard since who sees the list; if not, its copy may still say the old thing.
      */
     suspend fun share(list: String, with: JsonElement): Boolean = scope.async { asks.withLock { asking { server, token -> api.share(server, token, list, with) }; syncNow(); if (!store.view.value.meta.signedIn) throw Refused(401, "signed_out", SIGNED_OUT); problem.isEmpty() } }.await()
+    /** Goes on if Android closes the screen meanwhile. Throws Refused, with words to show. */
+    suspend fun invite(name: String): Invited = scope.async { asking { server, token -> api.invite(server, token, name) } }.await()
     private suspend fun <T> asking(call: suspend (String, String) -> T): T {
         val meta = store.view.value.meta
         if (!meta.signedIn) throw Refused(401, "signed_out", SIGNED_OUT)

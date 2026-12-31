@@ -23,7 +23,7 @@ try {
 
   const invite = await open(`/#invite=${inviteOf(admin(s.db, 'add-person', 'Cat'))}`), main = await open('/');
   await invite.getByRole('heading', { name: 'Hello, Cat' }).waitFor(); await invite.getByLabel(/^New password/).fill('half typed');
-  await main.getByLabel('Your name').fill('Ann'); await main.getByLabel('Password', { exact: true }).fill('Ann-password'); await press(main, 'Sign in'); await main.getByRole('button', { name: /^One/ }).waitFor();
+  await main.getByLabel('Username', { exact: true }).fill('Ann'); await main.getByLabel('Password', { exact: true }).fill('Ann-password'); await press(main, 'Sign in'); await main.getByRole('button', { name: /^One/ }).waitFor();
   await job('an open invite says so when someone signs in in another window, and keeps what is typed', async () => {
     await invite.getByText('You are signed in as Ann on this device.').waitFor();
     must(await invite.getByLabel(/^New password/).inputValue() === 'half typed', 'the password box was emptied');
@@ -73,15 +73,15 @@ try {
     await p.unroute('**/api/v1/invite/check'); await p.route('**/api/v1/invite/accept', r => r.abort());
     await p.evaluate(h => { location.hash = h; }, `#invite=${inviteOf(admin(s.db, 'add-person', 'Eve'))}`); await p.getByText('You are signed in as Ann on this device.').waitFor();
     for (const l of [/^New password/, 'The same password again']) await p.getByLabel(l).fill('Eve-password'); await press(p, 'Save and open my lists');
-    await p.getByText('Ann is signed out on this device.').waitFor(); await press(p, 'Sign in as Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByLabel('Your name').fill('Ann'); await press(p, 'Sign in'); await p.getByRole('button', { name: /^One/ }).waitFor();
+    await p.getByText('Ann is signed out on this device.').waitFor(); await press(p, 'Sign in as Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByLabel('Username', { exact: true }).fill('Ann'); await press(p, 'Sign in'); await p.getByRole('button', { name: /^One/ }).waitFor();
   });
   await job('a name that cannot be invited stays in the box', async () => {
-    await press(p, 'Settings'); const box = p.getByLabel('Name of someone to invite'); await box.fill('Ben'); await press(p, 'Invite');
-    await p.getByText('Someone already has that name.').waitFor(); must(await box.inputValue() === 'Ben', 'the box was emptied');
+    await press(p, 'Settings'); const box = p.getByLabel('Username for someone new'); await box.fill('Ben'); await press(p, 'Invite');
+    await p.getByText('Someone already has that username.').waitFor(); must(await box.inputValue() === 'Ben', 'the box was emptied');
   });
   await job('a refused name does not push out the next one being typed', async () => {
-    const box = p.getByLabel('Name of someone to invite'), free = await hold(p, 'people/add'); await press(p, 'Invite'); await box.fill('Quentin'); await free();
-    await p.getByText('Someone already has that name.').waitFor(); must(await box.inputValue() === 'Quentin', `the box holds “${await box.inputValue()}”`);
+    const box = p.getByLabel('Username for someone new'), free = await hold(p, 'people/add'); await press(p, 'Invite'); await box.fill('Quentin'); await free();
+    await p.getByText('Someone already has that username.').waitFor(); must(await box.inputValue() === 'Quentin', `the box holds “${await box.inputValue()}”`);
   });
   await job('Settings without an answer still say why after asking to sign out', async () => {
     await p.route('**/api/v1/devices', r => r.abort()); await p.reload(); await p.getByRole('button', { name: 'Try again' }).waitFor();

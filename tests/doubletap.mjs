@@ -15,7 +15,7 @@ try {
   for (const [kind, options, view, on] of [[webkit, {}, devices['iPhone 15'], 'phone'], [chromium, { channel: 'msedge' }, { viewport: { width: 1280, height: 800 } }, 'laptop']].filter(k => !process.argv[2] || k[3] === process.argv[2])) {
     browsers.push(await kind.launch(options));
     const p = await (await browsers.at(-1).newContext({ ...view, baseURL: s.url, serviceWorkers: 'block' })).newPage(); p.setDefaultTimeout(9000); p.on('pageerror', e => errors.push(String(e)));
-    await p.goto('/'); await p.getByLabel('Your name').fill('Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
+    await p.goto('/'); await p.getByLabel('Username', { exact: true }).fill('Ann'); await p.getByLabel('Password', { exact: true }).fill('Ann-password'); await p.getByRole('button', { name: 'Sign in' }).click(); await p.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
     // Two quick taps at one place, or more, as a phone or a mouse sends them.
     const twice = async (what, gap = 90, taps = 2) => {
       await what.scrollIntoViewIfNeeded(); const b = await what.boundingBox(), x = b.x + Math.min(b.width / 2, 120), y = b.y + b.height / 2;
