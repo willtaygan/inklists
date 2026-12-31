@@ -40,7 +40,8 @@ old=$(readlink $srv/current 2>/dev/null || true)
 at() { local file=$1; shift; INKLISTS_CODE=$rel INKLISTS_DB=$file bash "$rel/deploy/inklists-admin" "$@"; }
 opens() { [[ $(INKLISTS_CODE=$1 INKLISTS_DB=$2 bash "$rel/deploy/inklists-admin" version 2>/dev/null) == current ]]; }
 # Moves a whole database, the main file last: until that one has moved, the lists still count as being at $1.
-move() { [[ -f $1 ]] || return 1; local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" || return 1; done; }
+# A page that ends just then puts its -wal into the main file and deletes it, so one that is gone by now is no fault.
+move() { [[ -f $1 ]] || return 1; local s; for s in -wal -shm ''; do [[ ! -e $1$s ]] || mv -T -- "$1$s" "$2$s" 2>/dev/null || [[ -n $s && ! -e $1$s ]] || return 1; done; }
 drop() { rm -f -- "$1" "$1-wal" "$1-shm" "$1.part" "$1.part-journal" "$1.new"*; }
 stopped=$var/data/stopped.sqlite; next=$var/data/next.sqlite; trial=$var/data/trial.sqlite
 readonly srv rel var db pool unit stopped next trial    # undo depends on these: nothing may stand in for them
