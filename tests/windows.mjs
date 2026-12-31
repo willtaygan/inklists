@@ -64,7 +64,7 @@ try {
   });
   await job('an invite that opens slowly does not cover the page the person went on to', async () => {
     const free = await hold(p, 'invite/check');
-    await p.evaluate(h => { location.hash = h; }, `#invite=${inviteOf(admin(s.db, 'add-person', 'Dan'))}`); await p.getByText('Opening your invite…').waitFor();
+    await p.evaluate(h => { location.hash = h; }, `#invite=${inviteOf(admin(s.db, 'add-person', 'Dan'))}`); await p.getByText('Opening your link…').waitFor();
     await p.evaluate(() => { location.hash = '#/'; }); await p.getByRole('button', { name: /^One/ }).waitFor();
     await free();
     must(await p.getByRole('button', { name: /^One/ }).isVisible(), 'the lists were covered');

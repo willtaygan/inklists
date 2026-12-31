@@ -11,11 +11,16 @@ use PDO;
 final class Auth
 {
     private const DAY = 86_400_000;
+    private const HOUR = 3_600_000; // how long an emailed link or code works
     private const INVITE_LIFE = 7 * self::DAY;
     private const DEVICE_IDLE = 400 * self::DAY;
     private const WINDOW = 15 * 60_000;
     private const MAX_PER_NAME = 100; // from all addresses together: low enough to stop guessing, too high for one address to lock someone out
     private const MAX_PER_ADDRESS = 30;
+    private const MAX_FORGOT = 10; // from one address, in the same 15 minutes
+    private const MAX_MAILS = 3; // to one person, in an hour
+    private const MAX_MAILS_A_DAY = 60; // to all together: a mailbox that sends too many gets blocked
+    private const MAX_CODES = 5; // wrong ones, for one address
     private const COST = ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1];
 
     public function __construct(private readonly PDO $pdo) {}
@@ -93,18 +98,20 @@ final class Auth
         return $token;
     }
 
-    public function inviteName(string $token): string
+    /** Whose invite it is, and whether it is for a new password: that person had one before. */
+    public function checkInvite(string $token): array
     {
-        return $this->openInvite($token)['name'];
+        $p = $this->openInvite($token);
+        return ['name' => $p['name'], 'reset' => (bool)$p['joined']];
     }
 
     private function openInvite(string $token): array
     {
         return Db::row($this->pdo,
-            'SELECT i.token_hash, p.id, p.name, p.is_admin, p.can_invite FROM invites i JOIN people p ON p.id = i.person_id
+            'SELECT i.token_hash, p.id, p.name, p.is_admin, p.can_invite, p.password_hash IS NOT NULL joined FROM invites i JOIN people p ON p.id = i.person_id
              WHERE i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ? AND p.active = 1',
             [hash('sha256', $token), Db::nowMs()])
-            ?? throw new HttpError(410, 'invite_expired', 'This invite was already used or has expired. If you already chose a password, sign in with it. Otherwise, ask for a new invite.');
+            ?? throw new HttpError(410, 'invite_expired', 'This link was already used or has expired. If you already chose a password, sign in with it. Otherwise, ask for a new link.');
     }
 
     /** Sets the password, signs out that person's other devices and signs this one in. */
@@ -119,34 +126,46 @@ final class Auth
             $person = $this->openInvite($token);
             $now = Db::nowMs();
             Db::run($this->pdo, 'UPDATE invites SET used_at = ? WHERE token_hash = ?', [$now, $person['token_hash']]);
+            Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ? AND token_hash <> ?', [$person['id'], $person['token_hash']]); // an older link must not undo this
             Db::run($this->pdo, 'UPDATE people SET password_hash = ? WHERE id = ?', [$hash, $person['id']]);
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [$now, $person['id']]);
             return $this->newDevice($person, $kind, $label);
         });
     }
 
-    public function login(string $name, string $password, string $kind, string $label, string $address): array
+    /** One home has a whole /64 of IPv6 addresses, so those count as one. */
+    private static function home(string $address): string
     {
-        $key = self::nameKey($name);
-        // One home has a whole /64 of IPv6 addresses, so those count as one.
         $ip = (string)@inet_pton($address);
         if (str_starts_with($ip, str_repeat("\0", 10) . "\xff\xff")) {
             $address = (string)inet_ntop(substr($ip, 12)); // an IPv4 address in IPv6 form
         } elseif (strlen($ip) === 16) {
             $address = bin2hex(substr($ip, 0, 8));
         }
-        // The attempt is counted before the password is checked, so parallel guesses cannot slip past.
-        Db::write($this->pdo, function () use ($key, $address): void {
+        return $address;
+    }
+
+    /** Counts a try at each of these, or refuses it. @param array<string, array{int, int}> $limits what is tried => how often, in how many ms */
+    private function attempt(array $limits, string $wait = '15 minutes'): void
+    {
+        Db::write($this->pdo, function () use ($limits, $wait): void {
             $now = Db::nowMs();
-            Db::run($this->pdo, 'DELETE FROM login_attempts WHERE at < ?', [$now - self::WINDOW]);
-            foreach (["name:{$key}" => self::MAX_PER_NAME, "addr:{$address}" => self::MAX_PER_ADDRESS] as $k => $max) {
+            Db::run($this->pdo, 'DELETE FROM login_attempts WHERE at < ?', [$now - self::DAY]);
+            foreach ($limits as $k => [$max, $window]) {
                 $k = hash('sha256', $k);
-                if (Db::row($this->pdo, 'SELECT count(*) n FROM login_attempts WHERE key = ?', [$k])['n'] >= $max) {
-                    throw new HttpError(429, 'too_many_attempts', 'Too many tries. Wait 15 minutes and try again.');
+                if (Db::row($this->pdo, 'SELECT count(*) n FROM login_attempts WHERE key = ? AND at >= ?', [$k, $now - $window])['n'] >= $max) {
+                    throw new HttpError(429, 'too_many_attempts', "Too many tries. Wait {$wait} and try again.");
                 }
                 Db::run($this->pdo, 'INSERT INTO login_attempts(key, at) VALUES (?,?)', [$k, $now]);
             }
         });
+    }
+
+    public function login(string $name, string $password, string $kind, string $label, string $address): array
+    {
+        $key = self::nameKey($name);
+        // The attempt is counted before the password is checked, so parallel guesses cannot slip past.
+        $this->attempt(["name:{$key}" => [self::MAX_PER_NAME, self::WINDOW], 'addr:' . self::home($address) => [self::MAX_PER_ADDRESS, self::WINDOW]]);
         $person = Db::row($this->pdo, 'SELECT * FROM people WHERE ' . self::BY_NAME . ' AND active = 1', [$key]);
         $wrong = new HttpError(401, 'wrong_login', 'That username and password do not match. Check how you typed both.');
         if (($person['password_hash'] ?? null) === null || strlen($password) > 200) {
@@ -165,6 +184,108 @@ final class Auth
             Db::run($this->pdo, 'DELETE FROM login_attempts WHERE key = ?', [hash('sha256', "name:{$key}")]);
             return $this->newDevice($current, $kind, $label);
         });
+    }
+
+    // ---- A forgotten password, and the address its link goes to ----
+
+    /** Counts someone asking for a link. The same for every name: what follows from the name comes after the answer, in sendReset. */
+    public function forgot(string $address): void
+    {
+        $this->attempt(['forgot:' . self::home($address) => [self::MAX_FORGOT, self::WINDOW]]);
+    }
+
+    /** Emails a link if this person has an address. Only after the answer was sent: how long this takes shows who has one. */
+    public function sendReset(string $name, Mail $mail): void
+    {
+        $find = fn(): ?array => Db::row($this->pdo, 'SELECT id, name, email FROM people WHERE ' . self::BY_NAME . ' AND active = 1 AND password_hash IS NOT NULL AND email IS NOT NULL', [self::nameKey($name)]);
+        if (!$p = $find()) {
+            return;
+        }
+        $this->mayMail($p['id']);
+        $token = bin2hex(random_bytes(24));
+        $p = Db::write($this->pdo, function () use ($find, $token): ?array {
+            if ($p = $find()) { // it may have been changed since
+                $now = Db::nowMs();
+                Db::run($this->pdo, 'INSERT INTO invites(token_hash, person_id, expires_at, emailed_at) VALUES (?,?,?,?)', [hash('sha256', $token), $p['id'], $now + self::HOUR, $now]);
+            }
+            return $p;
+        });
+        if ($p) {
+            $mail->send($p['email'], 'Reset your InkLists password', "Hello {$p['name']},\n\nSomeone asked to reset your InkLists password. To choose a new one, open this link. It works once, for 1 hour:\n\n{$mail->link($token)}\n\nThis signs out your other devices.\n\nIf you did not ask for this, ignore this email. Your password stays the same.\n");
+        }
+    }
+
+    private function mayMail(string $personId): void
+    {
+        $this->attempt(["mail:{$personId}" => [self::MAX_MAILS, self::HOUR], 'mail' => [self::MAX_MAILS_A_DAY, self::DAY]], 'an hour or more');
+    }
+
+    /** Your own address, and one that still waits for its code. */
+    public function email(array $me): array
+    {
+        return ['email' => Db::row($this->pdo, 'SELECT email FROM people WHERE id = ?', [$me['id']])['email'],
+            'waiting' => Db::row($this->pdo, 'SELECT email FROM email_checks WHERE person_id = ? AND expires_at > ? AND tries < ?', [$me['id'], Db::nowMs(), self::MAX_CODES])['email'] ?? null];
+    }
+
+    /** Sends a code to a new address, which is not used until that code comes back. Until then the old one stays. */
+    public function changeEmail(array $me, string $email, string $password, Mail $mail): void
+    {
+        $email = trim($email);
+        if (!Mail::isAddress($email)) {
+            throw new HttpError(422, 'bad_email', 'That does not look like an email address.');
+        }
+        $this->attempt(["password:{$me['id']}" => [self::MAX_FORGOT, self::WINDOW]]);
+        $hash = Db::row($this->pdo, 'SELECT password_hash FROM people WHERE id = ?', [$me['id']])['password_hash'];
+        if ($hash === null || strlen($password) > 200 || !password_verify($password, $hash)) {
+            throw new HttpError(403, 'wrong_password', 'That is not your InkLists password.');
+        }
+        $this->mayMail($me['id']);
+        $code = sprintf('%06d', random_int(0, 999_999));
+        $codeHash = password_hash($code, PASSWORD_ARGON2ID, self::COST);
+        Db::run($this->pdo, 'INSERT OR REPLACE INTO email_checks(person_id, email, code_hash, expires_at) VALUES (?,?,?,?)',
+            [$me['id'], $email, $codeHash, Db::nowMs() + self::HOUR]);
+        try {
+            $mail->send($email, 'Your InkLists code', "Hello {$me['name']},\n\nTo use this address for InkLists, type this code in Settings. It works for 1 hour:\n\n{$code}\n\nIf you did not ask for this, ignore this email.\n");
+        } catch (\RuntimeException $e) {
+            error_log('inklists mail: ' . $e->getMessage());
+            if ($e->getCode() === Mail::MAYBE_SENT) {
+                return; // it may still arrive, and then its code has to work
+            }
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ? AND code_hash = ?', [$me['id'], $codeHash]); // not that of a later try
+            throw new HttpError(502, 'not_sent', 'The email could not be sent. Check the address, or try again later.');
+        }
+    }
+
+    public function confirmEmail(array $me, string $code): string
+    {
+        // Counted before it is checked, so that many at once are no extra tries.
+        $check = Db::row($this->pdo, 'UPDATE email_checks SET tries = tries + 1 WHERE person_id = ? AND expires_at > ? AND tries < ? RETURNING email, code_hash', [$me['id'], Db::nowMs(), self::MAX_CODES])
+            ?? throw new HttpError(410, 'code_expired', 'That code no longer works. Add the address again to get a new one.');
+        if (!password_verify((string)preg_replace('/\s+/', '', $code), $check['code_hash'])) {
+            throw new HttpError(422, 'wrong_code', 'That is not the code in the email. Check it and try again.');
+        }
+        Db::write($this->pdo, function () use ($me, $check): void {
+            if (Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ? AND code_hash = ?', [$me['id'], $check['code_hash']]) !== 1) {
+                throw new HttpError(410, 'code_expired', 'That code no longer works. Add the address again to get a new one.');
+            }
+            $this->setEmail($me['id'], $check['email']);
+        });
+        return $check['email'];
+    }
+
+    public function removeEmail(array $me): void
+    {
+        Db::write($this->pdo, function () use ($me): void {
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ?', [$me['id']]);
+            $this->setEmail($me['id'], null);
+        });
+    }
+
+    /** Links already sent to the address from before stop working. */
+    private function setEmail(string $personId, ?string $email): void
+    {
+        Db::run($this->pdo, 'UPDATE people SET email = ? WHERE id = ? AND active = 1', [$email, $personId]);
+        Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ? AND emailed_at IS NOT NULL AND used_at IS NULL', [$personId]);
     }
 
     private function newDevice(array $person, string $kind, string $label): array
@@ -201,7 +322,7 @@ final class Auth
     public function people(array $me): array
     {
         self::requireAdmin($me);
-        return array_map(static fn(array $p): array => self::publicPerson($p) + ['joined' => $p['password_hash'] !== null],
+        return array_map(static fn(array $p): array => self::publicPerson($p) + ['joined' => $p['password_hash'] !== null, 'has_email' => $p['email'] !== null],
             Db::all($this->pdo, 'SELECT * FROM people WHERE active = 1 ORDER BY created_at, id'));
     }
 
@@ -225,10 +346,11 @@ final class Auth
         }
         Db::write($this->pdo, function () use ($personId): void {
             // The row stays, because lists and items refer to it. Its name is freed for reuse.
-            if (Db::run($this->pdo, 'UPDATE people SET active = 0, password_hash = NULL, name_key = id WHERE id = ? AND active = 1', [$personId]) !== 1) {
+            if (Db::run($this->pdo, 'UPDATE people SET active = 0, password_hash = NULL, email = NULL, name_key = id WHERE id = ? AND active = 1', [$personId]) !== 1) {
                 throw new HttpError(404, 'no_person', 'That person was not found.');
             }
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [Db::nowMs(), $personId]);
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ?', [$personId]);
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ? OR (made_by = ? AND used_at IS NULL)', [$personId, $personId]); // or they could come back with a link they kept
             Sharing::peopleChanged($this->pdo, $personId);
             // Only their own lists come back if they are invited again. Others would have to choose them anew.

@@ -10,12 +10,17 @@ The apps call a person's `name` their username. `login` with `{"name", "password
 phone's secure storage and send it as `Authorization: Bearer <token>`. It lasts until it is signed out, or 400 days unused.
 
 `invite/accept` with `{"invite", "password", "kind": "app", "device"}` does the same for a first sign-in. The invite is the part
-after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it is. `logout` ends this device's token.
+after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it is, and `reset`: true when
+that person had a password before, so this link is for a new one. `logout` ends this device's token.
 
 `401 signed_out` on any call means the token is finished: take the lists off the phone and ask for the password. Keep unsent edits
 only for the same person, and ask before signing out, or somebody else's sign-in, drops them or refused edits not read yet. Do not sync
 between sending a sign-in and storing whose lists these are, or one person's edits go out as the other's; that
 also holds if the app is closed in between. A `401` to a call sent before a newer sign-in says nothing about the newer one.
+
+`password/forgot` with `{"name"}`, without signing in, emails a link to choose a new password if that person exists and added an address. The
+answer is always just `ok`, so say "if you added an address". The link is an invite link that works for an hour. `503 no_email` means
+this server sends no email. `429 too_many_attempts` comes after 10 in 15 minutes from one place.
 
 ## sync: the one main call
 
@@ -108,11 +113,18 @@ people changing the same field within a few seconds of each other may come out e
 
 `devices`, `devices/sign-out {"id"}`.
 
+`email` returns your own address: `{"email", "waiting", "can_send"}`. `waiting` is one that still needs its code. `email/change {"email", "password"}` takes your
+InkLists password and emails a 6-digit code to the new address; `email/confirm {"code"}` then puts it in use and returns `{"email"}`. Until then the
+earlier address stays. A code works for an hour and allows 5 wrong tries. `email/remove` takes the address away. A change or removal
+also ends password links already emailed. Errors: `403 wrong_password`, `422 bad_email`, `422 wrong_code`, `410 code_expired`,
+`429 too_many_attempts`, `502 not_sent`.
+
 `people/add {"name"}` invites someone new and returns `{"person": {"id", "name", "invite"}}`. For an admin, and for people an admin allowed it:
 `can_invite` in `me` is true for both. Others get `403 admin_only`. Only an admin can bring back someone who was removed, with the lists
 only they could see: anyone else who uses that name gets `409 was_removed`. Someone who is not an admin can send a name they invited
 again, until that person has joined or an admin made them a newer link: the reply has a new link, and the earlier one stops working.
 Otherwise it is `409 name_taken`.
 
-For an admin only: `people` (each with `is_admin`, `can_invite` and `joined`), `people/can-invite {"id", "on": true}` (or `false`), `people/invite {"id"}`
+For an admin only: `people` (each with `is_admin`, `can_invite`, `joined` and `has_email`, never the address; beside it `mail_failed`, `{"at", "why"}` when
+InkLists could not send its last email, otherwise `null`), `people/can-invite {"id", "on": true}` (or `false`), `people/invite {"id"}`
 (a new link, also for a forgotten password), `people/remove {"id"}`.

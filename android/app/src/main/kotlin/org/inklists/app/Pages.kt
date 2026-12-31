@@ -119,7 +119,7 @@ private fun SignInPage(app: InkLists, view: View, onInvite: () -> Unit) {
         Box("Server address", address, { address = it }, type = KeyboardType.Uri)
         Box("Username", name, { name = it }, correct = false, capitals = KeyboardCapitalization.Words)
         Box("Password", password, { password = it }, secret = true, onDone = ::go)
-        Words("New here, or forgot your password? Ask for an invite link.", small = true)
+        Words("New here? Ask for an invite link. Forgot your password? Open InkLists in a web browser.", small = true)
     }
 }
 

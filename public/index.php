@@ -29,6 +29,18 @@ function reply(array $body, int $status = 200): never
     exit;
 }
 
+/** Answers now, and lets the script go on: what happens after this cannot be told from how long the answer took. */
+function replyFirst(array $body): void
+{
+    ignore_user_abort(true);
+    $json = json_encode($body, JSON_THROW_ON_ERROR);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('Content-Length: ' . strlen($json));
+    echo $json;
+    function_exists('fastcgi_finish_request') ? fastcgi_finish_request() : flush();
+}
+
 function setDevice(string $name, string $token, bool $local): void
 {
     setcookie($name, $token, ['expires' => $token === '' ? 1 : time() + 400 * 86400, 'path' => '/',
@@ -91,6 +103,8 @@ try {
         : throw new HttpError(422, 'missing', "{$key} is missing.");
 
     $pdo = Db::open((string)getenv('INKLISTS_DB'));
+    $mail = static fn(): Mail => Mail::open((string)getenv('INKLISTS_DB'))
+        ?? throw new HttpError(503, 'no_email', 'This InkLists cannot send email. Ask the person who runs it for a link to choose a new password.');
     $auth = new Auth($pdo);
     $kind = ($in['kind'] ?? 'web') === 'app' ? 'app' : 'web';
     // A browser gets its token only as a cookie that scripts cannot read; an app gets it in the reply.
@@ -104,11 +118,21 @@ try {
 
     switch ($path) {
         case '/api/v1/invite/check':
-            reply(['ok' => true, 'name' => $auth->inviteName($text('invite'))]);
+            reply(['ok' => true] + $auth->checkInvite($text('invite')));
         case '/api/v1/invite/accept':
             $signedIn($auth->acceptInvite($text('invite'), $text('password'), $kind, $text('device')));
         case '/api/v1/login':
             $signedIn($auth->login($text('name'), $text('password'), $kind, $text('device'), $_SERVER['REMOTE_ADDR'] ?? ''));
+        case '/api/v1/password/forgot':
+            [$name, $post] = [$text('name'), $mail()];
+            $auth->forgot($_SERVER['REMOTE_ADDR'] ?? '');
+            replyFirst(['ok' => true]);
+            try {
+                $auth->sendReset($name, $post);
+            } catch (\Throwable $e) {
+                error_log('inklists mail: ' . $e->getMessage());
+            }
+            exit;
     }
 
     $bearer = preg_match('/^Bearer ([0-9a-f]{64})$/D', $_SERVER['HTTP_AUTHORIZATION'] ?? '', $m) ? $m[1] : null;
@@ -131,13 +155,23 @@ try {
         case '/api/v1/devices/sign-out':
             $auth->revoke($me, $text('id'));
             reply(['ok' => true]);
+        case '/api/v1/email':
+            reply(['ok' => true, 'can_send' => Mail::open((string)getenv('INKLISTS_DB')) !== null] + $auth->email($me));
+        case '/api/v1/email/change':
+            $auth->changeEmail($me, $text('email'), $text('password'), $mail());
+            reply(['ok' => true]);
+        case '/api/v1/email/confirm':
+            reply(['ok' => true, 'email' => $auth->confirmEmail($me, $text('code'))]);
+        case '/api/v1/email/remove':
+            $auth->removeEmail($me);
+            reply(['ok' => true]);
         case '/api/v1/lists/sharing':
             reply(['ok' => true] + (new Sharing($pdo))->show($me, $text('id')));
         case '/api/v1/lists/share':
             (new Sharing($pdo))->change($me, $text('id'), $in['with'] ?? null);
             reply(['ok' => true]);
         case '/api/v1/people':
-            reply(['ok' => true, 'people' => $auth->people($me)]);
+            reply(['ok' => true, 'people' => $auth->people($me), 'mail_failed' => Mail::failed((string)getenv('INKLISTS_DB'))]);
         case '/api/v1/people/add':
             reply(['ok' => true, 'person' => $auth->inviteNew($me, $text('name'))]);
         case '/api/v1/people/can-invite':

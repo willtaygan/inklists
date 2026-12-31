@@ -10,7 +10,7 @@ final class Snapshot
 {
     public const KEEP = 14;
 
-    /** @param bool $strip leave out passwords, invites and signed-in devices
+    /** @param bool $strip leave out passwords, email addresses, invites and signed-in devices
      *  @param bool $signOut leave out invites and signed-in devices */
     public static function take(string $source, string $destination, bool $strip, bool $signOut = false): array
     {
@@ -32,10 +32,14 @@ final class Snapshot
         $to->exec('PRAGMA journal_mode = DELETE');
         if ($strip) {
             $to->exec('PRAGMA secure_delete = ON; BEGIN; DELETE FROM invites; DELETE FROM devices; DELETE FROM login_attempts;
-                UPDATE people SET password_hash = NULL; COMMIT; VACUUM');
+                DELETE FROM email_checks;
+                UPDATE people SET password_hash = NULL, email = NULL; COMMIT; VACUUM');
         }
         if ($signOut) {
             $to->exec('BEGIN; DELETE FROM invites; DELETE FROM devices; COMMIT');
+            if ($to->querySingle("SELECT count(*) FROM sqlite_master WHERE name = 'email_checks'")) { // a copy from before 0.11 has none
+                $to->exec('DELETE FROM email_checks');
+            }
         }
         $ok = $to->querySingle('PRAGMA integrity_check') === 'ok' && $to->querySingle('SELECT count(*) FROM pragma_foreign_key_check') === 0;
         $counts = [];

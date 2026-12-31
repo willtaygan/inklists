@@ -46,6 +46,38 @@ export async function call(server, path, body = {}, token, headers = {}) {
   return { status: r.status, headers: r.headers, ...(await r.json()) };
 }
 
+/** A mail server on this computer that keeps what it is sent, and sends it nowhere. `wait`: how slow it is; `refuse`: a word to say no to. */
+export async function pretendMail(server) {
+  const box = { letters: [], wait: 0, refuse: null, hangUp: false, port: 0 };
+  const post = createServer(c => {
+    let rest = '', letter = null, to = '';
+    const say = (line, words) => setTimeout(() => c.writable && c.write(words + '\r\n'), /^MAIL/.test(line) ? box.wait : 0);
+    c.on('error', () => {}); c.write('220 hello\r\n');
+    c.on('data', d => {
+      rest += d;
+      for (let at; (at = rest.indexOf('\r\n')) >= 0;) {
+        const line = rest.slice(0, at); rest = rest.slice(at + 2);
+        if (letter !== null && line !== '.') { letter += line + '\n'; continue; }
+        if (letter !== null) { const [head, body] = letter.split('\n\n'); box.letters.push({ to, head, text: Buffer.from(body, 'base64').toString() }); letter = null; if (box.hangUp) c.end(); else say(line, '250 kept'); continue; }
+        if (box.refuse && line.startsWith(box.refuse)) { say(line, `550 no such mailbox ${to || line}`); continue; }
+        if (line.startsWith('RCPT')) to = line.match(/<(.*)>/)[1];
+        if (line === 'DATA') letter = '';
+        say(line, line.startsWith('EHLO') ? '250-hello\r\n250 AUTH PLAIN' : line.startsWith('AUTH') ? (Buffer.from(line.split(' ')[2], 'base64').toString() === '\0lists@home.test\0mailbox-secret' ? '235 in' : '535 wrong') : line === 'DATA' ? '354 go on' : '250 ok');
+      }
+    });
+  });
+  await new Promise(up => post.listen(0, '127.0.0.1', up));
+  box.port = post.address().port; box.stop = () => post.close();
+  // Not admin() above: while that waits, this mail server could not answer.
+  box.command = (args, input = '') => new Promise((yes, no) => {
+    const c = spawn(php, [...phpArgs, join(root, 'bin/admin.php'), ...args], { env: { ...process.env, INKLISTS_DB: server.db, INKLISTS_SITE: server.url } }); let out = '', err = '';
+    c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; }); c.once('exit', n => n ? no(Object.assign(new Error(err), { stderr: err })) : yes(out)); c.stdin.end(input);
+  });
+  box.setUp = (password = 'mailbox-secret') => box.command(['mail-setup', `127.0.0.1:${box.port}`, 'lists@home.test'], password + '\n');
+  box.next = async n => { for (let i = 0; box.letters.length < n; i++) { if (i > 100) throw new Error(`letter ${n} did not come`); await new Promise(r => setTimeout(r, 50)); } return box.letters[n - 1]; };
+  return box;
+}
+
 export const inviteOf = line => line.split('#invite=')[1];
 export async function person(server, name, isAdmin = false) {
   const invite = inviteOf(admin(server.db, 'add-person', name, ...(isAdmin ? ['--admin'] : [])));

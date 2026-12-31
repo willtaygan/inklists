@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# sudo inklists-admin people | invite NAME | add-person NAME   (all commands: bin/admin.php)
+# sudo inklists-admin people | invite NAME | add-person NAME | mail-setup HOST ADDRESS   (all commands: bin/admin.php)
 set -euo pipefail
 (( EUID == 0 )) || { echo 'inklists-admin: run with sudo.' >&2; exit 1; }
 cd /
 host=$(sed -n 's/^host=//p' /etc/inklists.conf 2>/dev/null || true)
+if [[ ${1:-} == mail-setup && $# == 3 && -t 0 ]]; then    # asked for here, so that it is not in the command or its history
+    IFS= read -rsp "Password of the mailbox $3 (it does not show while you type): " secret; echo
+    exec < <(printf '%s\n' "$secret")
+fi
 exec runuser -u inklists -- env INKLISTS_DB="${INKLISTS_DB:-/var/lib/inklists/data/lists.sqlite}" INKLISTS_SITE="https://$host" php "${INKLISTS_CODE:-/srv/inklists/current}/bin/admin.php" "$@"

@@ -23,7 +23,7 @@ w=$(mktemp -d /root/rehearsal.XXXXXX)
 unpack() { mkdir "$w/$1"; tar -xzf "$pkg" --strip-components=1 -C "$w/$1"; }
 seal() { printf '%s\n' "$2" > "$w/$1/COMMIT"; (cd "$w/$1" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > /tmp/sums && cp /tmp/sums SHA256SUMS); }
 fake() { printf "$1%.0s" {1..40}; }
-pkg=$1; answers=(lists.home.test Alex keeper)
+pkg=$1; ten=$2; answers=(lists.home.test Alex keeper)
 
 for i in $(seq 20); do systemctl is-active -q caddy php8.3-fpm && break; sleep 1; done
 # Trust the stand-in's own certificates, as the real server trusts Let's Encrypt's.
@@ -40,7 +40,7 @@ unpack damaged; echo x >> "$w/damaged/src/Db.php"
 no 'a damaged package is refused' 'does not match its checksums' bash "$w/damaged/deploy/go-live.sh" "${answers[@]}"
 phpdismod -v 8.3 -s cli mbstring; no 'a missing part of PHP is named' "PHP's mbstring is missing" bash "$go" "${answers[@]}"; phpenmod -v 8.3 -s cli mbstring
 # A first install that cannot finish leaves nothing that looks like lists, and an empty file from one that was cut off is no obstacle.
-unpack never; echo 'CREATE TABLE nonsense (' > "$w/never/migrations/003_bad.sql"; seal never "$(fake 9)"
+unpack never; echo 'CREATE TABLE nonsense (' > "$w/never/migrations/004_bad.sql"; seal never "$(fake 9)"
 no 'a first install that fails is backed out' 'previous state is back' bash "$w/never/deploy/go-live.sh" "${answers[@]}"; same '…with no lists left half made' "$(ls -A /var/lib/inklists/data)" ''
 : > /var/lib/inklists/data/lists.sqlite; read_php=$(stat -c %y /run/php/php8.3-fpm.pid)
 no 'without a DNS record the website step stops' 'no DNS record yet' bash "$go" "${answers[@]}"
@@ -117,6 +117,80 @@ t 'moving back' bash "$go" "${answers[@]}"; same '…leaves the file as it was, 
 t 'running go-live again is safe, without answers' bash "$go"; same '…and changes nothing' "$(h $cf) $(count)" "$c 41"
 same '…and leaves PHP, and so the other sites, running' "$(stat -c %y /run/php/php8.3-fpm.pid)" "$read_php"
 
+# Email for a forgotten password, through a stand-in mail server that is slow to say hello, over a real encrypted connection.
+openssl req -x509 -newkey rsa:2048 -nodes -days 9 -subj /CN=mail.home.test -addext subjectAltName=DNS:mail.home.test -keyout "$w/mail.key" -out "$w/mail.pem" 2>/dev/null
+echo '127.0.0.1 mail.home.test' >> /etc/hosts; : > "$w/letters"
+python3 -I - "$w" <<'PY' &
+import base64, socket, ssl, sys, threading, time
+w = sys.argv[1]; tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(w + '/mail.pem', w + '/mail.key')
+s = socket.create_server(('127.0.0.1', 465))
+def talk(c):
+    try:
+        c = tls.wrap_socket(c, server_side=True); f = c.makefile('rwb'); time.sleep(2)
+        def say(x): f.write(x.encode() + b'\r\n'); f.flush()
+        say('220 hello'); body = None
+        for line in f:
+            line = line.decode().rstrip('\r\n')
+            if body is not None:
+                if line != '.': body.append(line); continue
+                with open(w + '/letters', 'ab') as o: o.write(base64.b64decode(''.join(body[body.index('') + 1:])))
+                body = None; say('250 kept')
+            elif line.startswith('AUTH'): say('235 in' if base64.b64decode(line.split()[2]) == b'\0lists@home.test\0mailbox-secret' else '535 no')
+            elif line == 'DATA': body = []; say('354 go on')
+            elif line == 'QUIT': break
+            else: say('250 ok')
+        c.close()
+    except Exception as e: print('mail stand-in:', e, file=sys.stderr)
+while True: threading.Thread(target=talk, args=(s.accept()[0],), daemon=True).start()
+PY
+mailer=$!; sleep 1
+box() { inklists-admin mail-setup mail.home.test lists@home.test; }
+no 'a mail server with an unknown certificate is refused' 'over a safe connection' box < <(echo mailbox-secret)
+cp "$w/mail.pem" /usr/local/share/ca-certificates/mail.crt; update-ca-certificates >/dev/null 2>&1; systemctl restart php8.3-fpm; read_php=$(stat -c %y /run/php/php8.3-fpm.pid)
+no 'a wrong mailbox password is refused' 'said no at sign-in' box < <(echo wrong-secret); same '…and not saved' "$(ls /var/lib/inklists/data | grep -c mail)" 0
+asked=$(python3 -I - <<'PY'
+import os, pty, sys, time
+pid, fd = pty.fork()
+if pid == 0: os.execvp('inklists-admin', ['inklists-admin', 'mail-setup', 'mail.home.test', 'lists@home.test'])
+seen = b''
+while b'type): ' not in seen: seen += os.read(fd, 999)
+time.sleep(.5); os.write(fd, b'mailbox-secret\n')
+try:
+    while more := os.read(fd, 999): seen += more
+except OSError: pass
+os.waitpid(pid, 0); print(seen.decode())
+PY
+)
+ok 'the mailbox password is asked for, and not shown' $([[ $asked == *'The mailbox works'* && $asked != *mailbox-secret* ]] && echo 1 || echo 0) "$asked"
+same '…and only InkLists can read it' "$(stat -c '%a %U' /var/lib/inklists/data/mail.json)" '600 inklists'
+Binv=$(post people/add '{"name":"Bea"}' "$T" | field "['person']['invite']"); B=$(post invite/accept "{\"invite\":\"$Binv\",\"password\":\"bea-password\",\"kind\":\"app\",\"device\":\"app\"}" | field "['token']")
+same 'a code is sent to a new address' "$(post email/change '{"email":"bea@home.test","password":"bea-password"}' "$B" | field "['ok']")" True
+code=$(grep -oE '^[0-9]{6}' "$w/letters"); same '…and puts it in use' "$(post email/confirm "{\"code\":\"$code\"}" "$B" | field "['email']")" bea@home.test
+ask() { curl -sk -o /tmp/ask -w '%{http_code} %{time_total}' "$site/api/v1/password/forgot" -H 'Content-Type: application/json' -d "{\"name\":\"$1\"}"; echo " $(cat /tmp/ask)"; }
+a=$(ask Bea); b=$(ask Nobody); echo "forgot: someone '$a', nobody '$b'"
+same 'the answer is the same for nobody' "${a%% *} ${a#* * }" "${b%% *} ${b#* * }"
+ok '…and as quick, though the mail server is slow' "$(python3 -c "import sys; print(int(all(float(x.split()[1]) < 1 for x in sys.argv[1:])))" "$a" "$b")" "$a, $b"
+for i in $(seq 20); do grep -q '#invite=' "$w/letters" && break; sleep .5; done
+link=$(grep -oE 'https://[^ ]*#invite=[0-9a-f]{48}' "$w/letters"); same 'the link comes by email, for this site' "${link%#*}" "$site/"
+post invite/accept "{\"invite\":\"${link##*=}\",\"password\":\"bea-new-pass\",\"kind\":\"app\",\"device\":\"app\"}" > /tmp/r; B2=$(field "['token']" < /tmp/r)
+same '…and sets a new password, once, and signs out the rest' "$(post sync '{}' "$B2" | field "['ok']") $(post sync '{}' "$B" | field "['error']") $(post invite/check "{\"invite\":\"${link##*=}\"}" | field "['error']")" 'True signed_out invite_expired'
+same 'no log holds an address, a link, a code or a password' "$( (cat /var/lib/inklists/data/error.log /var/log/caddy/* /var/log/php8.3-fpm.log; journalctl -o cat --no-pager) 2>/dev/null | grep -cE "bea@home|${link##*=}|mailbox-secret|bea-new-pass")" 0
+systemctl start inklists-nightly; grep -q bea@home.test $db* && there=1 || there=0
+same 'the off-server copy has no address, and no copy has the mailbox' "$there $(cat /var/lib/inklists/offsite/* | grep -c bea@home) $(cat /var/lib/inklists/offsite/* /var/lib/inklists/private/* | grep -c mailbox-secret)" '1 0 0'
+kill $mailer
+
+# Back to the real 0.10, some use there, and up again with the real upgrade.
+mkdir "$w/ten"; tar -xzf "$ten" --strip-components=1 -C "$w/ten"; r=/srv/inklists/releases/$(head -c 12 "$w/ten/COMMIT"); new=$(readlink /srv/inklists/current)
+install -d "$r"; cp -r "$w/ten/"{bin,deploy,migrations,public,src,COMMIT} "$r/"; chmod -R u=rwX,go=rX "$r"; echo "$r" > /srv/inklists/previous
+no 'the plain way back is refused' 'nothing was changed' bash $new/deploy/rollback.sh
+t 'going back to 0.10' bash $new/deploy/back-to-0.10.sh; same '…keeps the lists and who is signed in' "$(readlink /srv/inklists/current) $(count) $(post sync '{}' "$B2" | field "['ok']")" "$r 41 True"
+same '…and leaves no address' "$(sqlite3 $db 'PRAGMA user_version; PRAGMA integrity_check; SELECT count(*) FROM pragma_table_info("people") WHERE name = "email"' | paste -sd' ')" '2 ok 0'
+post sync "{\"now\":$(now),\"ops\":[$(item ten)]}" "$T" >/dev/null
+t 'the upgrade from 0.10' bash "$go"; same '…keeps everything, also what was added there' "$(readlink /srv/inklists/current) $(count) $(post email '{}' "$B2" | field "['email']")" "$new 42 None"
+runuser -u inklists -- sqlite3 $db "DELETE FROM items WHERE id = 'item-ten-0000'"   # 41 again, as the rest expects
+t 'the mailbox can be forgotten' inklists-admin mail-off; same '…and then a link cannot be asked for' "$(ls /var/lib/inklists/data | grep -c mail) $(post password/forgot '{"name":"Bea"}' | field "['error']")" '0 no_email'
+rm -f /srv/inklists/previous
+
 one=$(readlink /srv/inklists/current)
 unpack code; seal code "$(fake a)"
 t 'a small upgrade' bash "$w/code/deploy/install.sh"; same '…is live with everything kept' "$(basename "$(readlink /srv/inklists/current)") $(count)" 'aaaaaaaaaaaa 41'
@@ -127,17 +201,17 @@ no 'a broken PHP file of another site is named' 'pool neighbour' bash "$w/code/d
 rm /etc/php/8.3/fpm/pool.d/neighbour.conf
 unpack broken; printf '<?php syntax error' > "$w/broken/public/index.php"; seal broken "$(fake b)"
 no 'a release that does not answer is backed out' 'previous state is back' bash "$w/broken/deploy/install.sh"; same '…with the site still working' "$(readlink /srv/inklists/current) $(count)" "$one 41"
-unpack badsql; echo 'CREATE TABLE nonsense (' > "$w/badsql/migrations/003_bad.sql"; seal badsql "$(fake c)"
+unpack badsql; echo 'CREATE TABLE nonsense (' > "$w/badsql/migrations/004_bad.sql"; seal badsql "$(fake c)"
 no 'a release that cannot upgrade the database is refused' 'nothing was changed' bash "$w/badsql/deploy/install.sh"; same '…with the site still working' "$(count)" 41
-unpack half; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/half/migrations/003_extra.sql"; printf '<?php syntax error' > "$w/half/public/index.php"; seal half "$(fake e)"
+unpack half; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/half/migrations/004_extra.sql"; printf '<?php syntax error' > "$w/half/public/index.php"; seal half "$(fake e)"
 no 'failing after the database was upgraded is backed out' 'previous state is back' bash "$w/half/deploy/install.sh"; same '…database and all' "$(count)" 41
-unpack grow; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/grow/migrations/003_extra.sql"; seal grow "$(fake d)"
+unpack grow; echo 'CREATE TABLE extra (x INTEGER) STRICT;' > "$w/grow/migrations/004_extra.sql"; seal grow "$(fake d)"
 t 'an upgrade that changes the database' bash "$w/grow/deploy/install.sh"; same '…keeps everything' "$(count)" 41
 no 'rolling back past it is refused, so no edits are lost' 'nothing was changed' bash /srv/inklists/current/deploy/rollback.sh
 
 # The worst moments. Phones keep saving all the while; an edit answered "applied" must still be there afterwards.
-upg() { unpack "$1"; printf '%s\n' "$2" > "$w/$1/migrations/004_$1.sql"; seal "$1" "$(fake "$3")"; }
-cp_mig() { cp "$w/grow/migrations/003_extra.sql" "$w/$1/migrations/"; seal "$1" "$(cat "$w/$1/COMMIT")"; }
+upg() { unpack "$1"; printf '%s\n' "$2" > "$w/$1/migrations/005_$1.sql"; seal "$1" "$(fake "$3")"; }
+cp_mig() { cp "$w/grow/migrations/004_extra.sql" "$w/$1/migrations/"; seal "$1" "$(cat "$w/$1/COMMIT")"; }
 start=$(count)
 writer() { local i=0 o; while [[ ! -e $w/stop ]]; do i=$((i+1)); o=$(item "w$1-$i"); if post sync "{\"now\":$(now),\"ops\":[$o]}" "$T" | grep -q '"applied"'; then echo "item-w$1-$i-0000" >> "$w/told"; else echo "$o" >> "$w/unanswered"; fi; done; }
 for i in 1 2 3; do writer $i & done
@@ -159,7 +233,7 @@ find /srv/inklists/releases/222222222222 -type f -exec truncate -s 0 {} +
 t '…and installing again finds them and finishes' bash "$w/slow/deploy/install.sh"
 same '…with the whole release' "$(diff -rq "$w/slow/src" /srv/inklists/current/src && basename "$(readlink /srv/inklists/current)")" 222222222222
 # An older installer that was cut off can leave a release in use that opens the upgraded lists before the last check: what phones save then stays.
-unpack nxt; cp "$w/slow/migrations/"00[34]* "$w/nxt/migrations/"; echo 'CREATE TABLE nxt (x INTEGER) STRICT;' > "$w/nxt/migrations/005_nxt.sql"; seal nxt "$(fake 3)"
+unpack nxt; cp "$w/slow/migrations/"00[45]* "$w/nxt/migrations/"; echo 'CREATE TABLE nxt (x INTEGER) STRICT;' > "$w/nxt/migrations/006_nxt.sql"; seal nxt "$(fake 3)"
 cp -r "$w/nxt" "$w/bad"; sed -i 's/<title>InkLists/<title>Other/' "$w/bad/public/static/app.html"; seal bad "$(fake 4)"
 install -d /srv/inklists/releases/333333333333; cp -r "$w/nxt/"{bin,deploy,migrations,public,src,COMMIT} /srv/inklists/releases/333333333333/; chmod -R u=rwX,go=rX /srv/inklists/releases/333333333333
 ln -sfnT /srv/inklists/releases/333333333333 /srv/inklists/current
