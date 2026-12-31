@@ -26,7 +26,8 @@ try {
     await p.getByLabel('Your InkLists password').fill('Cat-password'); await press(p, 'Send me a link'); await p.locator('main').getByText('Open the link we sent to cat@home.test').waitFor();
     await press(p, 'All lists'); await p.getByText('Confirm your email').waitFor(); await p.screenshot({ path: 'test-results/email-waiting.png' });
     const letter = await mail.next(1), c = await confirm(letter); await c.screenshot({ path: 'test-results/email-confirm.png' }); must((await call(s, 'people', {}, ann)).people.find(x => x.name === 'Cat').has_email === false, 'opening it was enough, without a tap');
-    await press(c, 'Confirm my email'); await c.getByText('cat@home.test is confirmed for Cat.').waitFor(); await c.getByRole('link', { name: 'Go to sign in' }).or(c.getByRole('button', { name: 'Go to sign in' })).waitFor();
+    await press(c, 'Confirm my email'); await c.getByText('cat@home.test is confirmed for Cat.').waitFor(); await c.getByRole('link', { name: 'Go to InkLists' }).waitFor();
+    const before = await page(); await before.goto(linkIn(letter).replace('/confirm#', '/#confirm=')); await before.getByRole('button', { name: 'Confirm my email' }).waitFor(); // as it was emailed at first
     await c.reload(); await press(c, 'Confirm my email'); await c.getByText('This link was used already, or it is too old.').waitFor();
     await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.getByText('Confirm your email').waitFor({ state: 'hidden' }); // back in the app
     await press(p, 'Settings'); await p.getByRole('button', { name: 'Remove email' }).waitFor(); must((await p.locator('main').innerText()).includes('cat@home.test') && !(await p.locator('main').innerText()).includes('Open the link'), 'it still waits');
@@ -91,7 +92,7 @@ try {
     await press(q, 'All lists'); await press(q, 'Settings'); await q.getByRole('heading', { name: 'Signed-in devices' }).waitFor(); must(await q.getByRole('heading', { name: 'Your email' }).count() === 0, 'it still asks for an address');
     const j = await join((await call(s, 'people/add', { name: 'Gus' }, ann)).person.invite); must(await j.getByLabel(/^Email address/).count() === 0, 'joining asks for an address');
   });
-  check('no secret is in the log', !/invite=|confirm=|home\.test|mailbox-secret|[0-9a-f]{48}/.test(s.log()));
+  check('no secret is in the log', !/invite=|confirm[=#]|home\.test|mailbox-secret|[0-9a-f]{48}/.test(s.log()));
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
 } finally { await browser?.close(); mail.stop(); await s.stop(); }
 finish('email screens');

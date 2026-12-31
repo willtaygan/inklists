@@ -20,7 +20,8 @@ export const runPhp = (code, env = {}) =>
 
 const freePort = () => new Promise(res => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 
-export async function startServer() {
+/** @param from the folder with the version to run */
+export async function startServer(from = root) {
   const dir = mkdtempSync(join(tmpdir(), 'inklists-'));
   const db = join(dir, 'lists.sqlite');
   admin(db, 'migrate');
@@ -28,7 +29,7 @@ export async function startServer() {
   const url = `http://127.0.0.1:${port}`;
   let log = '', child;
   const start = async () => {
-    child = spawn(php, [...phpArgs, '-S', `127.0.0.1:${port}`, '-t', join(root, 'public'), join(root, 'public/index.php')],
+    child = spawn(php, [...phpArgs, '-S', `127.0.0.1:${port}`, '-t', join(from, 'public'), join(from, 'public/index.php')],
       { env: { ...process.env, INKLISTS_DB: db }, stdio: ['ignore', 'ignore', 'pipe'] });
     child.stderr.on('data', d => { log += d; });
     for (let i = 0; ; i++) {

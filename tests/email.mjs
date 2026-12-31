@@ -7,7 +7,7 @@ const s = await startServer(), mail = await pretendMail(s);
 const sql = (q, ...args) => JSON.parse(runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), getenv('Q'), json_decode(getenv('A'))));`, { DB: s.db, Q: q, A: JSON.stringify(args) }));
 const freely = () => sql('DELETE FROM login_attempts'); // as if the hour had passed
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const tokenIn = l => l.text.match(/#confirm=([0-9a-f]{48})$/m)[1], linkIn = l => l.text.match(/^http\S+$/m)[0];
+const tokenIn = l => l.text.match(/\/confirm#([0-9a-f]{48})$/m)[1], linkIn = l => l.text.match(/^http\S+$/m)[0];
 try {
   const A = await person(s, 'Ann', true); let B = await person(s, 'Ben');
   const status = async t => { const { email, waiting, can_send } = await call(s, 'email', {}, t); return JSON.stringify([email, waiting, can_send]); };
@@ -30,7 +30,7 @@ try {
   await forgot('Ben'); await pause(300);
   check('an address that is not confirmed gets no link', mail.letters.length === 2);
   const first = tokenIn(mail.letters[1]), confirm = t => call(s, 'email/confirm', { token: t });
-  check('its link goes to this site, and is not kept as it is', linkIn(mail.letters[1]) === `${s.url}/#confirm=${first}` && !JSON.stringify(sql('SELECT * FROM email_checks')).includes(first));
+  check('its link goes to this site, and is not kept as it is', linkIn(mail.letters[1]) === `${s.url}/confirm#${first}` && !JSON.stringify(sql('SELECT * FROM email_checks')).includes(first));
   check('a made-up link is refused', (await confirm('0'.repeat(48))).error === 'link_expired');
   check('a link for an address is none for a password', (await call(s, 'invite/check', { invite: first })).status === 410);
   const thanks = await confirm(first); check('the right one confirms the address, without signing in', thanks.email === 'ben@home.test' && thanks.name === 'Ben' && !thanks.token && await status(B) === '["ben@home.test",null,true]', thanks);

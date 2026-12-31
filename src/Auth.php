@@ -245,7 +245,7 @@ final class Auth
         Db::run($this->pdo, 'INSERT OR REPLACE INTO email_checks(person_id, email, code_hash, expires_at) VALUES (?,?,?,?)',
             [$me['id'], $email, $tokenHash, Db::nowMs() + self::DAY]);
         try {
-            $mail->send($email, 'Confirm your email for InkLists', "Hello {$me['name']},\n\nTo use this address for InkLists, open this link. It works once, for 1 day:\n\n{$mail->link($token, 'confirm')}\n\nIf you did not ask for this, ignore this email.\n");
+            $mail->send($email, 'Confirm your email for InkLists', "Hello {$me['name']},\n\nTo use this address for InkLists, open this link. It works once, for 1 day:\n\n{$mail->link($token, '/confirm#')}\n\nIf you did not ask for this, ignore this email.\n");
         } catch (\RuntimeException $e) {
             error_log('inklists mail: ' . $e->getMessage());
             if ($e->getCode() === Mail::MAYBE_SENT) {
