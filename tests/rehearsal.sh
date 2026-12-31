@@ -164,8 +164,8 @@ PY
 ok 'the mailbox password is asked for, and not shown' $([[ $asked == *'The mailbox works'* && $asked != *mailbox-secret* ]] && echo 1 || echo 0) "$asked"
 same '…and only InkLists can read it' "$(stat -c '%a %U' /var/lib/inklists/data/mail.json)" '600 inklists'
 Binv=$(post people/add '{"name":"Bea"}' "$T" | field "['person']['invite']"); B=$(post invite/accept "{\"invite\":\"$Binv\",\"password\":\"bea-password\",\"kind\":\"app\",\"device\":\"app\"}" | field "['token']")
-same 'a code is sent to a new address' "$(post email/change '{"email":"bea@home.test","password":"bea-password"}' "$B" | field "['ok']")" True
-code=$(grep -oE '^[0-9]{6}' "$w/letters"); same '…and puts it in use' "$(post email/confirm "{\"code\":\"$code\"}" "$B" | field "['email']")" bea@home.test
+same 'a link is sent to a new address' "$(post email/change '{"email":"bea@home.test","password":"bea-password"}' "$B" | field "['ok']")" True
+code=$(grep -oE '#confirm=[0-9a-f]{48}' "$w/letters"); same '…and puts it in use' "$(post email/confirm "{\"token\":\"${code##*=}\"}" | field "['email']")" bea@home.test
 ask() { curl -sk -o /tmp/ask -w '%{http_code} %{time_total}' "$site/api/v1/password/forgot" -H 'Content-Type: application/json' -d "{\"name\":\"$1\"}"; echo " $(cat /tmp/ask)"; }
 a=$(ask Bea); b=$(ask Nobody); echo "forgot: someone '$a', nobody '$b'"
 same 'the answer is the same for nobody' "${a%% *} ${a#* * }" "${b%% *} ${b#* * }"

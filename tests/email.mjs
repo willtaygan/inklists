@@ -7,9 +7,9 @@ const s = await startServer(), mail = await pretendMail(s);
 const sql = (q, ...args) => JSON.parse(runPhp(`echo json_encode(InkLists\\Db::all(InkLists\\Db::open(getenv('DB')), getenv('Q'), json_decode(getenv('A'))));`, { DB: s.db, Q: q, A: JSON.stringify(args) }));
 const freely = () => sql('DELETE FROM login_attempts'); // as if the hour had passed
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const codeIn = l => l.text.match(/^\d{6}$/m)[0], linkIn = l => l.text.match(/^http\S+$/m)[0];
+const tokenIn = l => l.text.match(/#confirm=([0-9a-f]{48})$/m)[1], linkIn = l => l.text.match(/^http\S+$/m)[0];
 try {
-  const A = await person(s, 'Ann', true), B = await person(s, 'Ben');
+  const A = await person(s, 'Ann', true); let B = await person(s, 'Ben');
   const status = async t => { const { email, waiting, can_send } = await call(s, 'email', {}, t); return JSON.stringify([email, waiting, can_send]); };
   const forgot = name => call(s, 'password/forgot', { name });
   const change = (email, password, t = B) => call(s, 'email/change', { email, password }, t);
@@ -22,22 +22,28 @@ try {
   await mail.command(['mail-test', 'ann@home.test']); check('a test email can be sent', (await mail.next(1)).to === 'ann@home.test');
 
   // Adding an address
-  check('your own calls need you to be signed in', (await Promise.all(['email', 'email/change', 'email/confirm', 'email/remove'].map(p => call(s, p, { email: 'x@home.test', password: 'x', code: '1' })))).every(r => r.status === 401));
+  check('your own calls need you to be signed in', (await Promise.all(['email', 'email/change', 'email/remove'].map(p => call(s, p, { email: 'x@home.test', password: 'x' })))).every(r => r.status === 401));
   check('an address needs the current password', (await change('ben@home.test', 'guess')).error === 'wrong_password' && mail.letters.length === 1);
   for (const bad of ['ben', 'ben@home.test\r\nBcc: eve@home.test', '"a>b"@home.test', `${'x'.repeat(250)}@home.test`]) check(`${JSON.stringify(bad.slice(0, 40))} is no address`, (await change(bad, 'Ben-password')).error === 'bad_email');
   freely();
-  check('with it a code is sent there', (await change(' ben@home.test ', 'Ben-password')).ok && (await mail.next(2)).to === 'ben@home.test' && await status(B) === '["ben@home.test",null,true]' === false && await status(B) === '[null,"ben@home.test",true]', await status(B));
+  check('with it a link is sent there', (await change(' ben@home.test ', 'Ben-password')).ok && (await mail.next(2)).to === 'ben@home.test' && await status(B) === '["ben@home.test",null,true]' === false && await status(B) === '[null,"ben@home.test",true]', await status(B));
   await forgot('Ben'); await pause(300);
   check('an address that is not confirmed gets no link', mail.letters.length === 2);
-  const code = codeIn(mail.letters[1]), other = code === '111111' ? '222222' : '111111';
-  check('the code is not kept as it is', !JSON.stringify(sql('SELECT * FROM email_checks')).includes(code));
-  check('nobody else can use it', (await call(s, 'email/confirm', { code }, A)).error === 'code_expired');
-  check('a wrong code is refused', (await call(s, 'email/confirm', { code: other }, B)).error === 'wrong_code');
-  check('the right one confirms the address', (await call(s, 'email/confirm', { code: ` ${code.slice(0, 3)} ${code.slice(3)}` }, B)).email === 'ben@home.test' && await status(B) === '["ben@home.test",null,true]');
-  check('and works once', (await call(s, 'email/confirm', { code }, B)).error === 'code_expired');
-  await change('ben2@home.test', 'Ben-password'); const second = codeIn(await mail.next(3)), wrong = second === '111111' ? '222222' : '111111';
-  for (let i = 0; i < 5; i++) await call(s, 'email/confirm', { code: wrong }, B);
-  check('five wrong codes end it, and the address from before stays', (await call(s, 'email/confirm', { code: second }, B)).error === 'code_expired' && (await call(s, 'email', {}, B)).email === 'ben@home.test');
+  const first = tokenIn(mail.letters[1]), confirm = t => call(s, 'email/confirm', { token: t });
+  check('its link goes to this site, and is not kept as it is', linkIn(mail.letters[1]) === `${s.url}/#confirm=${first}` && !JSON.stringify(sql('SELECT * FROM email_checks')).includes(first));
+  check('a made-up link is refused', (await confirm('0'.repeat(48))).error === 'link_expired');
+  check('a link for an address is none for a password', (await call(s, 'invite/check', { invite: first })).status === 410);
+  const thanks = await confirm(first); check('the right one confirms the address, without signing in', thanks.email === 'ben@home.test' && thanks.name === 'Ben' && !thanks.token && await status(B) === '["ben@home.test",null,true]', thanks);
+  check('and works once', (await confirm(first)).error === 'link_expired');
+  await change('ben2@home.test', 'Ben-password'); const second = tokenIn(await mail.next(3)); sql('UPDATE email_checks SET expires_at = ?', Date.now() - 1);
+  check('it ends after its day, and the address from before stays', (await confirm(second)).error === 'link_expired' && await status(B) === '["ben@home.test",null,true]', await status(B));
+  freely(); const h1 = mail.letters.length; await change('ben2@home.test', 'Ben-password'); await change('ben4@home.test', 'Ben-password'); const [older, newer] = [tokenIn(await mail.next(h1 + 1)), tokenIn(await mail.next(h1 + 2))];
+  check('only the newest link works', (await confirm(older)).error === 'link_expired' && (await confirm(newer)).email === 'ben4@home.test');
+  freely(); const h2 = mail.letters.length; await change('ben2@home.test', 'Ben-password'); await call(s, 'email/remove', {}, B); check('taking the address away ends a waiting link too', (await confirm(tokenIn(await mail.next(h2 + 1)))).error === 'link_expired' && await status(B) === '[null,null,true]');
+  freely(); const hx = mail.letters.length; await change('eve@home.test', 'Ben-password'); const eves = tokenIn(await mail.next(hx + 1)), ben = (await call(s, 'people', {}, A)).people.find(p => p.name === 'Ben').id;
+  B = (await call(s, 'invite/accept', { invite: (await call(s, 'people/invite', { id: ben }, A)).invite, password: 'Ben-password', kind: 'app', device: 'Ben phone' })).token;
+  check('a new password ends an address change that was waiting', (await confirm(eves)).error === 'link_expired' && await status(B) === '[null,null,true]');
+  freely(); const h0 = mail.letters.length; await change('ben@home.test', 'Ben-password'); await confirm(tokenIn(await mail.next(h0 + 1)));
   const people = (await call(s, 'people', {}, A)).people;
   check('an admin sees who has an address, but not which', people.find(p => p.name === 'Ben').has_email === true && people.find(p => p.name === 'Ann').has_email === false && !JSON.stringify(people).includes('home.test'));
   mail.refuse = 'RCPT'; freely();
@@ -48,10 +54,8 @@ try {
   mail.refuse = 'MAIL'; freely(); await change('ben2@home.test', 'Ben-password'); const told = await failed(); mail.refuse = null;
   check('a mailbox that refuses to send is told to admins, without the address', /sender \(550\)/.test(told?.why) && Math.abs(told.at - Date.now()) < 5000 && !JSON.stringify(told).includes('home.test'), told);
   freely(); const had = mail.letters.length; mail.hangUp = true; const cut = await change('ben3@home.test', 'Ben-password'); mail.hangUp = false;
-  check('no answer after the whole email was handed over: its code still works', cut.ok && (await call(s, 'email/confirm', { code: codeIn(await mail.next(had + 1)) }, B)).email === 'ben3@home.test', cut);
-  freely(); const h2 = mail.letters.length; await change('ben@home.test', 'Ben-password'); const third = codeIn(await mail.next(h2 + 1)); for (let i = 0; i < 5; i++) await call(s, 'email/confirm', { code: third === '000000' ? '111111' : '000000' }, B);
-  check('after five wrong codes it no longer says that one is waiting', (await call(s, 'email', {}, B)).waiting === null);
-  freely(); const h3 = mail.letters.length; await change('ben@home.test', 'Ben-password'); await call(s, 'email/confirm', { code: codeIn(await mail.next(h3 + 1)) }, B); mail.letters.length = 0; freely();
+  check('no answer after the whole email was handed over: its link still works', cut.ok && (await confirm(tokenIn(await mail.next(had + 1)))).email === 'ben3@home.test', cut);
+  freely(); const h3 = mail.letters.length; await change('ben@home.test', 'Ben-password'); await confirm(tokenIn(await mail.next(h3 + 1))); mail.letters.length = 0; freely();
   await mail.setUp(); check('until it works again', await failed() === null);
   check('the log does not hold the address', /inklists mail: .*receiver \(550\)/.test(s.log()) && !s.log().includes('home.test'), s.log().match(/.*mail.*/g));
 

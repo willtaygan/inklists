@@ -11,7 +11,7 @@ use PDO;
 final class Auth
 {
     private const DAY = 86_400_000;
-    private const HOUR = 3_600_000; // how long an emailed link or code works
+    private const HOUR = 3_600_000; // how long an emailed password link works
     private const INVITE_LIFE = 7 * self::DAY;
     private const DEVICE_IDLE = 400 * self::DAY;
     private const WINDOW = 15 * 60_000;
@@ -20,7 +20,6 @@ final class Auth
     private const MAX_FORGOT = 10; // from one address, in the same 15 minutes
     private const MAX_MAILS = 3; // to one person, in an hour
     private const MAX_MAILS_A_DAY = 60; // to all together: a mailbox that sends too many gets blocked
-    private const MAX_CODES = 5; // wrong ones, for one address
     private const COST = ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1];
 
     public function __construct(private readonly PDO $pdo) {}
@@ -128,6 +127,7 @@ final class Auth
             Db::run($this->pdo, 'UPDATE invites SET used_at = ? WHERE token_hash = ?', [$now, $person['token_hash']]);
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ? AND token_hash <> ?', [$person['id'], $person['token_hash']]); // an older link must not undo this
             Db::run($this->pdo, 'UPDATE people SET password_hash = ? WHERE id = ?', [$hash, $person['id']]);
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ?', [$person['id']]); // whoever knew the old password may have asked for it
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [$now, $person['id']]);
             return $this->newDevice($person, $kind, $label);
         });
@@ -220,14 +220,14 @@ final class Auth
         $this->attempt(["mail:{$personId}" => [self::MAX_MAILS, self::HOUR], 'mail' => [self::MAX_MAILS_A_DAY, self::DAY]], 'an hour or more');
     }
 
-    /** Your own address, and one that still waits for its code. */
+    /** Your own address, and one whose link was not opened yet. */
     public function email(array $me): array
     {
         return ['email' => Db::row($this->pdo, 'SELECT email FROM people WHERE id = ?', [$me['id']])['email'],
-            'waiting' => Db::row($this->pdo, 'SELECT email FROM email_checks WHERE person_id = ? AND expires_at > ? AND tries < ?', [$me['id'], Db::nowMs(), self::MAX_CODES])['email'] ?? null];
+            'waiting' => Db::row($this->pdo, 'SELECT email FROM email_checks WHERE person_id = ? AND expires_at > ?', [$me['id'], Db::nowMs()])['email'] ?? null];
     }
 
-    /** Sends a code to a new address, which is not used until that code comes back. Until then the old one stays. */
+    /** Sends a link to a new address, which is not used until that link is opened. Until then the old one stays. */
     public function changeEmail(array $me, string $email, string $password, Mail $mail): void
     {
         $email = trim($email);
@@ -240,37 +240,31 @@ final class Auth
             throw new HttpError(403, 'wrong_password', 'That is not your InkLists password.');
         }
         $this->mayMail($me['id']);
-        $code = sprintf('%06d', random_int(0, 999_999));
-        $codeHash = password_hash($code, PASSWORD_ARGON2ID, self::COST);
+        $token = bin2hex(random_bytes(24));
+        $tokenHash = hash('sha256', $token);
         Db::run($this->pdo, 'INSERT OR REPLACE INTO email_checks(person_id, email, code_hash, expires_at) VALUES (?,?,?,?)',
-            [$me['id'], $email, $codeHash, Db::nowMs() + self::HOUR]);
+            [$me['id'], $email, $tokenHash, Db::nowMs() + self::DAY]);
         try {
-            $mail->send($email, 'Your InkLists code', "Hello {$me['name']},\n\nTo use this address for InkLists, type this code in Settings. It works for 1 hour:\n\n{$code}\n\nIf you did not ask for this, ignore this email.\n");
+            $mail->send($email, 'Confirm your email for InkLists', "Hello {$me['name']},\n\nTo use this address for InkLists, open this link. It works once, for 1 day:\n\n{$mail->link($token, 'confirm')}\n\nIf you did not ask for this, ignore this email.\n");
         } catch (\RuntimeException $e) {
             error_log('inklists mail: ' . $e->getMessage());
             if ($e->getCode() === Mail::MAYBE_SENT) {
-                return; // it may still arrive, and then its code has to work
+                return; // it may still arrive, and then its link has to work
             }
-            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ? AND code_hash = ?', [$me['id'], $codeHash]); // not that of a later try
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ? AND code_hash = ?', [$me['id'], $tokenHash]); // not that of a later try
             throw new HttpError(502, 'not_sent', 'The email could not be sent. Check the address, or try again later.');
         }
     }
 
-    public function confirmEmail(array $me, string $code): string
+    /** Whoever has the link has the address, so nobody needs to be signed in where it opens. */
+    public function confirmEmail(string $token): array
     {
-        // Counted before it is checked, so that many at once are no extra tries.
-        $check = Db::row($this->pdo, 'UPDATE email_checks SET tries = tries + 1 WHERE person_id = ? AND expires_at > ? AND tries < ? RETURNING email, code_hash', [$me['id'], Db::nowMs(), self::MAX_CODES])
-            ?? throw new HttpError(410, 'code_expired', 'That code no longer works. Add the address again to get a new one.');
-        if (!password_verify((string)preg_replace('/\s+/', '', $code), $check['code_hash'])) {
-            throw new HttpError(422, 'wrong_code', 'That is not the code in the email. Check it and try again.');
-        }
-        Db::write($this->pdo, function () use ($me, $check): void {
-            if (Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ? AND code_hash = ?', [$me['id'], $check['code_hash']]) !== 1) {
-                throw new HttpError(410, 'code_expired', 'That code no longer works. Add the address again to get a new one.');
-            }
-            $this->setEmail($me['id'], $check['email']);
+        return Db::write($this->pdo, function () use ($token): array {
+            $check = Db::row($this->pdo, 'DELETE FROM email_checks WHERE code_hash = ? AND expires_at > ? RETURNING person_id, email', [hash('sha256', $token), Db::nowMs()])
+                ?? throw new HttpError(410, 'link_expired', 'This link was used already, or it is too old. Settings shows whether your address is confirmed.');
+            $this->setEmail($check['person_id'], $check['email']);
+            return ['name' => Db::row($this->pdo, 'SELECT name FROM people WHERE id = ?', [$check['person_id']])['name'], 'email' => $check['email']];
         });
-        return $check['email'];
     }
 
     public function removeEmail(array $me): void

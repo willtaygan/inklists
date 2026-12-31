@@ -11,7 +11,7 @@ phone's secure storage and send it as `Authorization: Bearer <token>`. It lasts 
 
 `invite/accept` with `{"invite", "password", "kind": "app", "device"}` does the same for a first sign-in. The invite is the part
 after `#invite=` in the link. `invite/check` with `{"invite"}` returns whose it is, and `reset`: true when
-that person had a password before, so this link is for a new one. `logout` ends this device's token.
+that person had a password before, so this link is for a new one, and `can_send`: true when InkLists can send email, so a new person can be asked for an address. `logout` ends this device's token.
 
 `401 signed_out` on any call means the token is finished: take the lists off the phone and ask for the password. Keep unsent edits
 only for the same person, and ask before signing out, or somebody else's sign-in, drops them or refused edits not read yet. Do not sync
@@ -116,9 +116,9 @@ people changing the same field within a few seconds of each other may come out e
 
 `devices`, `devices/sign-out {"id"}`.
 
-`email` returns your own address: `{"email", "waiting", "can_send"}`. `waiting` is one that still needs its code. `email/change {"email", "password"}` takes your
-InkLists password and emails a 6-digit code to the new address; `email/confirm {"code"}` then puts it in use and returns `{"email"}`. Until then the
-earlier address stays. A code works for an hour and allows 5 wrong tries. `email/remove` takes the address away. A change or removal
+`email` returns your own address: `{"email", "waiting", "can_send"}`. `waiting` is one whose link was not opened yet. `email/change {"email", "password"}` takes your
+InkLists password and emails a link to the new address, `/#confirm=TOKEN`. `email/confirm {"token"}`, which needs no sign-in, then puts the address in use and
+returns `{"name", "email"}`. Until then the earlier address stays. A link works once, for a day; `410 link_expired` after that. `email/remove` takes the address away. A change or removal
 also ends password links already emailed. Errors: `403 wrong_password`, `422 bad_email`, `422 wrong_code`, `410 code_expired`,
 `429 too_many_attempts`, `502 not_sent`.
 
