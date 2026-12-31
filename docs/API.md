@@ -116,9 +116,9 @@ people changing the same field within a few seconds of each other may come out e
 
 `devices`, `devices/sign-out {"id"}`.
 
-`email` returns your own address: `{"email", "waiting", "can_send"}`. `waiting` is one that still needs its code. `email/change {"email", "password"}` takes your
-InkLists password and emails a 6-digit code to the new address; `email/confirm {"code"}` then puts it in use and returns `{"email"}`. Until then the
-earlier address stays. A code works for an hour and allows 5 wrong tries. `email/remove` takes the address away. A change or removal
+`email` returns your own address: `{"email", "waiting", "can_send"}`. `waiting` is one whose link was not opened yet. `email/change {"email", "password"}` takes your
+InkLists password and emails a link to the new address, `/#confirm=TOKEN`. `email/confirm {"token"}`, which needs no sign-in, then puts the address in use and
+returns `{"name", "email"}`. Until then the earlier address stays. A link works once, for a day; `410 link_expired` after that. `email/remove` takes the address away. A change or removal
 also ends password links already emailed. Errors: `403 wrong_password`, `422 bad_email`, `422 wrong_code`, `410 code_expired`,
 `429 too_many_attempts`, `502 not_sent`.
 

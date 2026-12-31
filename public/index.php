@@ -123,6 +123,8 @@ try {
             $signedIn($auth->acceptInvite($text('invite'), $text('password'), $kind, $text('device')));
         case '/api/v1/login':
             $signedIn($auth->login($text('name'), $text('password'), $kind, $text('device'), $_SERVER['REMOTE_ADDR'] ?? ''));
+        case '/api/v1/email/confirm':
+            reply(['ok' => true] + $auth->confirmEmail($text('token')));
         case '/api/v1/password/forgot':
             [$name, $post] = [$text('name'), $mail()];
             $auth->forgot($_SERVER['REMOTE_ADDR'] ?? '');
@@ -160,8 +162,6 @@ try {
         case '/api/v1/email/change':
             $auth->changeEmail($me, $text('email'), $text('password'), $mail());
             reply(['ok' => true]);
-        case '/api/v1/email/confirm':
-            reply(['ok' => true, 'email' => $auth->confirmEmail($me, $text('code'))]);
         case '/api/v1/email/remove':
             $auth->removeEmail($me);
             reply(['ok' => true]);

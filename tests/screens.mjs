@@ -151,6 +151,7 @@ try {
     await p.locator('#status').waitFor({ state: 'hidden' });
   });
 
+  await alex.waitForTimeout(400); // the line that said it was offline just went, and the app drops a tap on what has only now moved
   await alex.getByRole('button', { name: 'Clear completed' }).click();
   await ok('Clear completed removes them on both phones', async () => { for (const p of [alex, robin]) for (const t of ['Oat milk', 'Eggs']) await gone(item(p, t)); });
   await alex.getByRole('button', { name: 'Undo' }).click();

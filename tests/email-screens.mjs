@@ -5,7 +5,7 @@ import { startServer, call, check, finish, person, pretendMail, runPhp, unhurrie
 
 const s = await startServer(), mail = await pretendMail(s);
 const freely = () => runPhp(`InkLists\\Db::open(getenv('DB'))->exec('DELETE FROM login_attempts');`, { DB: s.db }); // as if the hour had passed
-const codeIn = l => l.text.match(/^\d{6}$/m)[0], linkIn = l => l.text.match(/^http\S+$/m)[0];
+const linkIn = l => l.text.match(/^http\S+$/m)[0];
 let browser;
 try {
   // The screens, on an iPhone
@@ -17,14 +17,19 @@ try {
   const must = (ok, why) => { if (!ok) throw new Error(why); };
   await mail.setUp(); const ann = await person(s, 'Ann', true); await person(s, 'Cat'); mkdirSync('test-results', { recursive: true });
   const p = await page(); await p.goto('/');
+  // The link is opened somewhere else than where the address was typed, as phones do
+  const confirm = async letter => { const c = await page(); await c.goto(linkIn(letter)); await c.getByText('Use this email address for InkLists?').waitFor(); return c; };
   await job('someone adds their address in Settings', async () => {
     await p.getByLabel('Username', { exact: true }).fill('Cat'); await p.getByLabel('Password', { exact: true }).fill('Cat-password'); await press(p, 'Sign in');
-    await press(p, 'Settings'); await p.getByText('Not added yet.').waitFor(); await press(p, 'Add email');
-    await p.getByLabel('Email address').fill('cat@home.test'); await p.getByLabel('Your InkLists password').fill('oops'); await press(p, 'Send me a code'); await p.getByText('That is not your InkLists password.').waitFor(); await p.screenshot({ path: 'test-results/email-add.png' });
-    await p.getByLabel('Your InkLists password').fill('Cat-password'); await press(p, 'Send me a code'); await p.getByRole('heading', { name: 'Type the code' }).waitFor();
-    const c = codeIn(await mail.next(1)); await p.getByLabel('Code of 6 digits').fill(c === '000000' ? '000001' : '000000'); await press(p, 'Save'); await p.getByText('That is not the code').waitFor();
-    await press(p, 'Cancel'); await press(p, 'Type the code'); await p.getByLabel('Code of 6 digits').fill(c); await press(p, 'Save'); // the app was closed to look in the mail
-    await p.getByText('Your email address is saved.').waitFor(); await p.getByRole('button', { name: 'Remove email' }).waitFor(); must((await p.locator('main').innerText()).includes('cat@home.test') && !(await p.locator('main').innerText()).includes('A code was sent'), 'the address is not there'); await p.screenshot({ path: 'test-results/email-settings.png' });
+    await p.getByText('Add your email').waitFor(); await p.screenshot({ path: 'test-results/email-ask.png' }); await press(p, 'Settings'); await p.getByText('Not added yet.').waitFor(); await press(p, 'Add email');
+    await p.getByLabel('Email address').fill('cat@home.test'); await p.getByLabel('Your InkLists password').fill('oops'); await press(p, 'Send me a link'); await p.getByText('That is not your InkLists password.').waitFor(); await p.screenshot({ path: 'test-results/email-add.png' });
+    await p.getByLabel('Your InkLists password').fill('Cat-password'); await press(p, 'Send me a link'); await p.locator('main').getByText('Open the link we sent to cat@home.test').waitFor();
+    await press(p, 'All lists'); await p.getByText('Confirm your email').waitFor(); await p.screenshot({ path: 'test-results/email-waiting.png' });
+    const letter = await mail.next(1), c = await confirm(letter); await c.screenshot({ path: 'test-results/email-confirm.png' }); must((await call(s, 'people', {}, ann)).people.find(x => x.name === 'Cat').has_email === false, 'opening it was enough, without a tap');
+    await press(c, 'Confirm my email'); await c.getByText('cat@home.test is confirmed for Cat.').waitFor(); await c.getByRole('link', { name: 'Go to sign in' }).or(c.getByRole('button', { name: 'Go to sign in' })).waitFor();
+    await c.reload(); await press(c, 'Confirm my email'); await c.getByText('This link was used already, or it is too old.').waitFor();
+    await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.getByText('Confirm your email').waitFor({ state: 'hidden' }); // back in the app
+    await press(p, 'Settings'); await p.getByRole('button', { name: 'Remove email' }).waitFor(); must((await p.locator('main').innerText()).includes('cat@home.test') && !(await p.locator('main').innerText()).includes('Open the link'), 'it still waits');
   });
   const q = await page(); await q.goto('/');
   await job('a tap beside the box keeps what is typed there, and an email address is no username', async () => {
@@ -58,15 +63,19 @@ try {
     const j = await page(); await j.goto(`/#invite=${invite}`); await j.getByLabel(/^New password/).fill('Join-password'); await j.getByLabel('The same password again').fill('Join-password');
     if (email) await j.getByLabel(/^Email address/).fill(email); return j;
   }, inLists = j => j.getByRole('heading', { name: 'Lists', exact: true }).waitFor();
-  await job('someone new gives an address while joining, and it counts after the code', async () => {
+  await job('someone new gives an address while joining, and it counts once the link is opened', async () => {
     freely(); const j = await join(joiner.invite, 'dee@home.test'); await j.screenshot({ path: 'test-results/email-joining.png', fullPage: true }); await press(j, 'Save and open my lists');
-    await j.getByRole('heading', { name: 'Type the code' }).waitFor(); await j.screenshot({ path: 'test-results/email-joining-code.png' }); await inLists(j);
-    await j.getByLabel('Code of 6 digits').fill(codeIn(mail.letters.findLast(l => l.to === 'dee@home.test'))); await press(j, 'Save'); await j.getByText('Your email address is saved.').waitFor();
+    await inLists(j); await j.getByText('Open the link we sent to dee@home.test').waitFor(); await j.screenshot({ path: 'test-results/email-joined.png' });
+    await j.reload(); await j.getByText('Confirm your email').waitFor(); // it keeps asking
+    const c = await confirm(mail.letters.findLast(l => l.to === 'dee@home.test')); await press(c, 'Confirm my email'); await c.getByText('dee@home.test is confirmed for Dee.').waitFor();
+    await j.reload(); await inLists(j); await j.waitForTimeout(700); must(await j.getByText('Confirm your email').count() === 0, 'it still asks');
     await press(j, 'Settings'); await j.locator('main').getByText('dee@home.test').waitFor();
     const { invite } = await call(s, 'people/invite', { id: joiner.id }, ann), again = await join(invite); must(await again.getByLabel(/^Email address/).count() === 0, 'a new password link asks for it too');
   });
   await job('without one they just get in', async () => {
-    const j = await join((await call(s, 'people/add', { name: 'Eli' }, ann)).person.invite); await press(j, 'Save and open my lists'); await inLists(j); await j.waitForTimeout(700); must(await j.locator('dialog[open]').count() === 0, 'it asks for a code');
+    const j = await join((await call(s, 'people/add', { name: 'Eli' }, ann)).person.invite); await press(j, 'Save and open my lists'); await inLists(j); await j.getByText('Add your email').waitFor();
+    await press(j, 'Not now'); await j.getByText('Add your email').waitFor({ state: 'hidden' }); await press(j, 'Settings'); await press(j, 'All lists'); await j.waitForTimeout(700); must(!await j.getByText('Add your email').isVisible(), 'Not now did not last');
+    await j.reload(); await j.getByText('Add your email').waitFor(); // opened again
   });
   await job('when the email cannot be sent they still get in, and are told', async () => {
     freely(); mail.refuse = 'RCPT'; const j = await join((await call(s, 'people/add', { name: 'Fay' }, ann)).person.invite, 'fay@home.test'); await press(j, 'Save and open my lists'); await inLists(j);
@@ -78,7 +87,7 @@ try {
     await press(q, 'All lists'); await press(q, 'Settings'); await q.getByRole('heading', { name: 'Signed-in devices' }).waitFor(); must(await q.getByRole('heading', { name: 'Your email' }).count() === 0, 'it still asks for an address');
     const j = await join((await call(s, 'people/add', { name: 'Gus' }, ann)).person.invite); must(await j.getByLabel(/^Email address/).count() === 0, 'joining asks for an address');
   });
-  check('no secret is in the log', !/invite=|home\.test|mailbox-secret|[0-9a-f]{48}/.test(s.log()));
+  check('no secret is in the log', !/invite=|confirm=|home\.test|mailbox-secret|[0-9a-f]{48}/.test(s.log()));
   check('the server logged no errors', !/inklists:|Fatal|Warning|Deprecated/.test(s.log()), s.log().match(/.*(inklists:|Fatal|Warning|Deprecated).*/g));
 } finally { await browser?.close(); mail.stop(); await s.stop(); }
 finish('email screens');

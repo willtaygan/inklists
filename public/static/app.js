@@ -64,7 +64,7 @@ const whose = () => signedIn() ? store.meta.since ?? '' : null;
 tabs?.addEventListener('message', async () => {
   await store.load();
   if (whose() === drawnFor) return refresh();
-  if (location.hash.startsWith('#invite=')) { drawnFor = whose(); refresh(); } else go();
+  if (/^#(invite|confirm)=/.test(location.hash)) { drawnFor = whose(); refresh(); } else go();
   pump();
 });
 addEventListener('online', pump);
@@ -299,6 +299,7 @@ function go() {
   const [, page, id] = at.split('/');
   refresh = () => {};
   if (at.startsWith('#invite=')) return welcome(at.slice(8));
+  if (at.startsWith('#confirm=')) return confirmScreen(at.slice(9));
   if (!signedIn()) return page === 'forgot' ? forgotScreen() : signIn();
   draw(page, id);
   const paint = refresh; // from here on; what a page starts with can be tapped at once
@@ -409,7 +410,7 @@ async function welcome(invite) {
       if (!email || !signedIn() || me.name !== name) return;
       // They are in by now, so a problem with the address is only told, not something to do the page over for.
       try { await api('email/change', { email, password }); } catch (e) { return say(`Your email address was not saved. ${e.message} You can add it in Settings.`); }
-      if (store.meta.since === since && !dialog.open) askCode(email);
+      if (store.meta.since === since) recheckMail(true);
     }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
     passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
@@ -423,14 +424,43 @@ const inBox = work => {
   return async values => { const f = dialog.firstChild; try { await work(values, () => dialog.open && dialog.firstChild === f); } catch (e) { if (e.status === 401) return signedOut(since); throw e; } };
 };
 const cancel = () => h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Cancel'));
-/** The code that was sent to someone's own address. Cancel is no loss: Settings asks for it too. @param draw shows the address where this was opened from */
-const askCode = (address, draw = () => {}) => ask(h('h2', {}, 'Type the code'), h('p', {}, `It was sent to ${address}, and works for 1 hour. It may be in the spam folder.`), form(inBox(async ({ code }, open) => {
-  try { await api('email/confirm', { code }); } catch (e) { // the answer to an earlier try may have been lost
-    if (e.status !== 410 || (await api('email')).email !== address) { draw(); throw e; }
-  }
+/** Your own address, for a forgotten password. It counts once the link sent to it is opened. @param draw shows that where this was opened from */
+const askEmail = (address, draw) => { const { me } = store.meta; return ask(h('h2', {}, 'Your email'), form(inBox(async ({ email, password }, open) => {
+  try { await api('email/change', { email, password }); } finally { draw(); } // also without an answer: the link may have been sent
   if (open()) close();
-  draw(); say('Your email address is saved.');
-}), 'Save', h('label', {}, 'Code of 6 digits', h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 12 }))), cancel());
+  say(`A link is on its way to ${email.trim()}. Open it to confirm the address. It may be in the spam folder.`);
+}), 'Send me a link', h('input', { name: 'name', autocomplete: 'username', value: me.name, readonly: true, hidden: true }), // whose password it is, for the phone that keeps it
+h('label', {}, 'Email address', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 254, value: address ?? '' })),
+passwordBox('Your InkLists password', { name: 'password', autocomplete: 'current-password' })), cancel()); };
+/** On the lists page until an address is confirmed. "Not now" hides it until the app is opened again. */
+let mailLater = false, recheckMail = () => {};
+function mailNotice() {
+  const box = h('div', { class: 'hint', hidden: true });
+  let last = 0;
+  const check = async () => {
+    const mine = ++last, { since } = store.meta, mail = mailLater ? null : await api('email').catch(() => null); // without a signal it can wait
+    if (mine !== last || !box.isConnected || store.meta.since !== since) return;
+    const button = (words, work) => h('button', { class: 'link', onclick: work }, words), { waiting } = mail ?? {};
+    steady(() => {
+      box.hidden = !mail?.can_send || !!mail.email;
+      if (!box.hidden) box.replaceChildren(h('p', {}, h('strong', {}, waiting ? 'Confirm your email' : 'Add your email')),
+        h('p', {}, waiting ? `Open the link we sent to ${waiting}. It may be in the spam folder.` : 'If you forget your password, InkLists can then send you a link.'),
+        h('div', { class: 'bar' }, button(waiting ? 'Send again or change' : 'Add email', () => askEmail(waiting, check)), button('Not now', () => { mailLater = true; box.hidden = true; })));
+    });
+  };
+  recheckMail = always => { if (box.isConnected && (always || !box.hidden)) check(); };
+  return [box, check];
+}
+/** A tap is asked for, because some mail programs open links by themselves to look at them. */
+function confirmScreen(token) {
+  const lists = () => link(signedIn() ? 'Open my lists' : 'Go to sign in', '#/');
+  show('', h('h1', {}, 'InkLists'), h('p', {}, 'Use this email address for InkLists? It is only for a link when you forget your password.'), form(async () => {
+    const here = location.hash;
+    let done;
+    try { done = await api('email/confirm', { token }); } catch (e) { if (e.status !== 410) throw e; if (location.hash === here) show('', h('h1', {}, 'InkLists'), h('p', { class: 'error', role: 'alert' }, e.message), lists()); return; }
+    if (location.hash === here) show('', h('h1', {}, 'Thank you'), h('p', { role: 'status' }, `${done.email} is confirmed for ${done.name}.`), lists());
+  }, 'Confirm my email'));
+}
 
 /** Text that is too long is not cut off without a word: the browser says so by the box, and all of it stays there. */
 function limit(box, max) {
@@ -458,9 +488,10 @@ function listsScreen(archived) {
   const hint = iosTab && !archived && h('div', { class: 'hint' }, h('p', {}, h('strong', {}, 'Put InkLists on your Home Screen')),
     h('p', {}, 'Tap Safari’s Share button (the square with an arrow), then Add to Home Screen. Open it from there and sign in once more. It then works without a signal.'),
     h('button', { class: 'link', onclick: e => { localStorage.setItem('hint-seen', '1'); e.target.parentElement.remove(); } }, 'Got it'));
+  const [notice, checkMail] = archived ? [] : mailNotice();
   show(archived ? 'Archived lists' : '',
     h('div', { class: 'bar' }, archived ? back() : h('span', {}), link('Settings', '#/settings')),
-    h('h1', {}, archived ? 'Archived lists' : 'Lists'), statusLine(), hint || null, ul, empty,
+    h('h1', {}, archived ? 'Archived lists' : 'Lists'), statusLine(), hint || null, notice ?? null, ul, empty,
     ...(archived ? [] : [addRow('New list', async name => {
       const id = newId();
       await edit([{ type: 'list', target: id, create: true, set: { name } }]);
@@ -479,6 +510,7 @@ function listsScreen(archived) {
       (li, l) => { const [a, b] = li.firstChild.children, n = left.get(l.id), words = n === 0 ? 'All done' : 'Empty'; write(a, l.name); write(b, n ? `${n}` : words); li.firstChild.setAttribute('aria-label', `${l.name} ${n ? `${n} left` : words}`); }); // a number alone says little when read aloud
   };
   refresh();
+  checkMail?.();
 }
 
 function listScreen(id) {
@@ -741,18 +773,11 @@ async function settingsScreen(from) {
       await api('devices/sign-out', { id: d.id }); draw();
     }) }, 'Sign out')))));
   });
-  /** Your own address, for a forgotten password. It counts once the code sent to it comes back. */
   const emailPart = ({ email, waiting, can_send }) => !can_send && !email ? [] : [h('h2', {}, 'Your email'),
     h('p', {}, email ?? 'Not added yet.', h('br'), h('small', { class: 'soft' }, 'Only for a link when you forget your password.')),
-    waiting && can_send ? h('p', {}, `A code was sent to ${waiting}. `, h('button', { class: 'link', onclick: () => askCode(waiting, draw) }, 'Type the code')) : null,
-    h('div', { class: 'bar' }, can_send ? h('button', { class: 'link', onclick: askEmail }, email || waiting ? 'Change email' : 'Add email') : null,
+    waiting && can_send ? h('p', {}, `Open the link we sent to ${waiting} to confirm it. It may be in the spam folder.`) : null,
+    h('div', { class: 'bar' }, can_send ? h('button', { class: 'link', onclick: () => askEmail(waiting, draw) }, waiting ? 'Send again or change' : email ? 'Change email' : 'Add email') : null,
       email ? h('button', { class: 'link', onclick: act(async () => { if (confirm('Remove your email address? If you forget your password, you then have to ask for a link.')) { await api('email/remove'); draw(); } }) }, 'Remove email') : null)].filter(Boolean);
-  const askEmail = () => ask(h('h2', {}, 'Your email'), form(inBox(async ({ email, password }, open) => {
-    try { await api('email/change', { email, password }); } finally { draw(); } // also without an answer: the code may have been sent
-    if (open()) askCode(email.trim(), draw);
-  }), 'Send me a code', h('input', { name: 'name', autocomplete: 'username', value: me.name, readonly: true, hidden: true }), // whose password it is, for the phone that keeps it
-  h('label', {}, 'Email address', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 254 })),
-  passwordBox('Your InkLists password', { name: 'password', autocomplete: 'current-password' })), cancel());
   const person = p => menu(p.name,
     [p.joined ? 'New password link' : 'New invite link', p.joined ? 'If they forgot it. Using the link signs out their other devices.' : 'The link you sent before stops working.',
       act(async () => share(p, (await api('people/invite', { id: p.id })).invite))],
@@ -779,6 +804,7 @@ document.addEventListener('visibilitychange', () => {
   if (newer && !dialog.open && !typed) return location.reload(); // an updated app arrived while this was out of sight
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
   pump();
+  recheckMail(); // the link may have been opened in between
 });
 addEventListener('pageshow', e => { if (e.persisted) pump(); });
 if ('serviceWorker' in navigator) {
