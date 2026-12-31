@@ -8,7 +8,8 @@ Shared lists for a household, on your own server. Works in the browser on phones
 - Everyone's changes show up within a few seconds while a list is open.
 - Edits made offline are sent later and merged item by item.
 - People join with an invite link and choose their own password. A lost phone can be signed out.
-- One small PHP and SQLite app: no build step, no outside services, no tracking.
+- Someone who forgot their password can get a link by email, if you give InkLists a mailbox to send from. Without one it sends no email.
+- One small PHP and SQLite app: no build step, no tracking, and no outside services except that mailbox.
 - A documented API for other clients. An Android app for the Mudita Kompakt, an e-ink phone, is in beta: see [`android/`](android/README.md).
 
 **Who can invite.** An admin, which is whoever installed it. An admin can let others invite new people too: Settings, People, Manage,
@@ -47,19 +48,31 @@ reloads PHP, which can interrupt a page that another PHP site is making at that 
 |---|---|
 | Upgrade | `sudo bash inklists/deploy/go-live.sh` from the new package |
 | Undo an upgrade | `sudo bash /srv/inklists/current/deploy/rollback.sh` (one release back; not after an upgrade that changed the database) |
-| Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the app) |
+| Help someone who forgot their password | `sudo inklists-admin invite NAME` (or Settings, in the web app) |
+| Let people reset a forgotten password by email | `sudo inklists-admin mail-setup smtp.example.com YOU@example.com`, see below |
 | Update its part of the Caddyfile, when an upgrade says so | `sudo bash /srv/inklists/current/deploy/caddy-site.sh update` |
 | Remove it | `sudo bash /srv/inklists/current/deploy/caddy-site.sh remove`, then `uninstall.sh` beside it. The lists are kept. |
 
 **If an upgrade was cut off** (power, a lost machine), run `go-live.sh` from the same package again. It finds the lists and finishes.
 
-**An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing. From 0.10,
-`sudo bash /srv/inklists/current/deploy/back-to-0.9.sh` goes back to 0.9 and keeps all lists, also what was added since. It only forgets who
-may invite and who sent which invite, so someone who lost a link sent before then needs a new one from an admin.
+**An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing. From 0.11,
+`sudo bash /srv/inklists/current/deploy/back-to-0.10.sh` goes back to 0.10 and keeps all lists, also what was added since. It only forgets
+people's email addresses and the links emailed to them, so after upgrading again they add their address again.
 
 **After going back to a release from before lists could be private,** new lists made there are visible to everyone.
 
-**Copies.** Each night the server keeps a full copy in `/var/lib/inklists/private` (14 nights) and one without passwords in
+**Email for forgotten passwords.** InkLists sends through a mailbox you already have, over an encrypted connection (port 465; for another
+port write `smtp.example.com:1465`). `mail-setup` asks for the mailbox's password, checks that it works, and sends nothing.
+`sudo inklists-admin mail-test YOU@example.com` sends one email, and `sudo inklists-admin mail-off` stops it all and forgets the mailbox.
+The password is in `/var/lib/inklists/data/mail.json`, which only InkLists and root can read, and in none of the copies. Run `mail-setup`
+again if InkLists moves to another address, because the links hold it.
+
+Then each person adds their own address in the web app: Settings, Your email. It asks for their InkLists password, and for a code sent to
+the address. An admin sees who has added one, not the address. The link in the email works once, for an hour, and signs out that person's other
+devices. "Forgot password?" says the same whether or not there is such a person or address. At most 3 emails an hour go to one person, and 60 a
+day in all. New password links from an admin work as before, with or without email.
+
+**Copies.** Each night the server keeps a full copy in `/var/lib/inklists/private` (14 nights) and one without passwords and email addresses in
 `/var/lib/inklists/offsite`. Collect that second one somewhere else: give `go-live.sh` a login name as a third answer, and that
 login may read it. `tools/collect_copy.py` does the collecting on Windows.
 
@@ -75,7 +88,8 @@ If it refuses the copy, do all three steps again with another one. Your lists fr
 
 Everyone has to sign in again. A restored copy also brings back people you removed, passwords changed and who saw each list when
 it was made: check Settings, remove whoever should not be there, and send new invites. Everyone should check "Shared with" on
-their private lists. After restoring a copy without passwords, invite everyone.
+their private lists. After restoring a copy without passwords, invite everyone; they add
+their email address again.
 
 ## Good to know
 
@@ -90,7 +104,7 @@ their private lists. After restoring a copy without passwords, invite everyone.
 - `src/`: the server. `public/index.php`: its only entry point. `public/static/`: the web app. `docs/API.md`: the API.
 - Tests: `npm install`, `npx playwright install webkit`, `npm test`. They use Safari's engine and Microsoft Edge.
 - `bash tests/rehearse.sh` (Windows with WSL, about 4 minutes) tries the real package on a throwaway Ubuntu machine: install, 40
-  edits at once, bad upgrades, rollback, a restore, a reboot, removal. Put two downloads in `build/rehearsal/` first:
+  edits at once, email through a stand-in mail server, back to the release before and up again, bad upgrades, rollback, a restore, a reboot, removal. Put two downloads in `build/rehearsal/` first:
   `ubuntu.tar.gz` (the Ubuntu 24.04 WSL root filesystem, from cloud-images.ubuntu.com) and `caddy.tar.gz` (a `linux_amd64` release
   from github.com/caddyserver/caddy).
 - A migration that has shipped is never edited; add the next number. The API only gains fields.

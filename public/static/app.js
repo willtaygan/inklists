@@ -299,7 +299,7 @@ function go() {
   const [, page, id] = at.split('/');
   refresh = () => {};
   if (at.startsWith('#invite=')) return welcome(at.slice(8));
-  if (!signedIn()) return signIn();
+  if (!signedIn()) return page === 'forgot' ? forgotScreen() : signIn();
   draw(page, id);
   const paint = refresh; // from here on; what a page starts with can be tapped at once
   refresh = () => steady(paint);
@@ -353,7 +353,19 @@ function signIn() {
     async ({ name, password }) => enter(() => api('login', { name, password, device: deviceName() })), 'Sign in',
     h('label', {}, 'Username', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true })),
     passwordBox('Password', { name: 'password', autocomplete: 'current-password' })),
-  h('p', { class: 'soft' }, 'New here, or forgot your password? Ask the person who runs your family’s InkLists for an invite link.'));
+  link('Forgot password?', '#/forgot'),
+  h('p', { class: 'soft' }, 'New here? Ask the person who runs your family’s InkLists for an invite link.'));
+}
+/** The same words whoever it is: a stranger must not learn here who has an account or an address. */
+function forgotScreen() {
+  const other = 'No email? Ask the person who runs your family’s InkLists for a link to choose a new password.';
+  show('Forgot password', back('#/', 'Sign in'), h('h1', {}, 'Forgot password'), form(async ({ name }) => {
+    const here = drawnAt;
+    await api('password/forgot', { name });
+    if (location.hash !== here || signedIn()) return;
+    show('Forgot password', back('#/', 'Sign in'), h('h1', {}, 'Look in your email'), h('p', { role: 'status' }, `If ${name} has added an email address to InkLists, a link is on its way there. It works once, for 1 hour. It can take a few minutes, and may be in the spam folder.`), h('p', { class: 'soft' }, other));
+  }, 'Email me a link', h('p', {}, 'InkLists can email you a link to choose a new password, if you added your address in Settings before.'),
+  h('label', {}, 'Username', h('input', { name: 'name', autocomplete: 'username', autocapitalize: 'words', autocorrect: 'off', spellcheck: 'false', required: true, value: store.meta.me?.name }))), h('p', { class: 'soft' }, other));
 }
 /** Use the invite. If it was used up by a try whose answer got lost, the password was saved then: sign in with it. */
 async function accept(invite, name, password) {
@@ -364,10 +376,10 @@ async function accept(invite, name, password) {
   }
 }
 async function welcome(invite) {
-  show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your invite…'));
+  show('', h('h1', {}, 'InkLists'), h('p', {}, 'Opening your link…'));
   const here = location.hash, user = () => signedIn() ? store.meta.me.name : null;
-  let name;
-  try { ({ name } = await api('invite/check', { invite })); } catch (e) {
+  let name, reset;
+  try { ({ name, reset } = await api('invite/check', { invite })); } catch (e) {
     if (location.hash !== here) return;
     const on = link('', '#/');
     refresh = () => { write(on, user() ? 'Open my lists' : 'Go to sign in'); };
@@ -383,11 +395,11 @@ async function welcome(invite) {
     drawn = now;
     other.hidden = !was || was.toLowerCase() === name.toLowerCase();
     // A try that got no answer leaves nobody signed in: see enter().
-    other.replaceChildren(...(me ? [h('p', {}, `This invite is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/')]
-      : [h('p', {}, `This invite is for ${name}. ${was} is signed out on this device.`), link(`Sign in as ${was}`, '#/')]));
+    other.replaceChildren(...(me ? [h('p', {}, `This link is for ${name}. You are signed in as ${me} on this device. If you go on, ${me} is signed out here.`), link(`Stay signed in as ${me}`, '#/')]
+      : [h('p', {}, `This link is for ${name}. ${was} is signed out on this device.`), link(`Sign in as ${was}`, '#/')]));
   };
   refresh();
-  show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Your username is ', h('strong', {}, name), '. Choose a password. Later you will sign in with both.'), form(
+  show('', h('h1', {}, `Hello, ${name}`), other, h('p', {}, 'Your username is ', h('strong', {}, name), '. ', reset ? 'Choose a new password. Your other devices will be signed out.' : 'Choose a password. Later you will sign in with both.'), form(
     async ({ password, again }) => {
       if (password !== again) { $('box-again').focus(); throw new Error('The two passwords are not the same. Tap the eyes to compare them.'); }
       await enter(() => accept(invite, name, password));
@@ -665,23 +677,43 @@ async function settingsScreen(from) {
   let drawn = false, box, last = 0, asking = false;
   const draw = act(async () => {
     const here = location.hash, mine = ++last;
-    const [{ devices }, people] = await Promise.all([api('devices'), me.is_admin ? api('people').then(r => r.people) : null]).catch(e => {
+    const [{ devices }, people, mail] = await Promise.all([api('devices'), me.is_admin ? api('people').then(r => r.people) : null, api('email')]).catch(e => {
       if (drawn || e.status === 401) throw e;
       rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => settingsScreen(from) }, 'Try again'));
       return [{}];
     });
     if (!devices || location.hash !== here || mine !== last) return; // a slow answer must not wipe what is typed since
     drawn = true; box = canInvite(me);
-    rest.replaceChildren(...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)'),
+    rest.replaceChildren(...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)', mail.can_send && p.joined ? h('small', { class: 'soft' }, h('br'), p.has_email ? 'Email added' : 'No email yet') : null),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
     addRow('Username for someone new', async name => { if (!await act(async () => { const { person: p } = await api('people/add', { name }); share(p, p.invite); draw(); })()) throw new Error('not invited'); }, 'Invite', 40)].filter(Boolean) : []),
-    h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,
+    ...emailPart(mail), h('h2', {}, 'Signed-in devices'), h('ul', {}, devices.map(d => h('li', {}, h('span', { class: 'words' }, me.is_admin ? `${d.person}’s ${d.label}` : d.label,
       h('br'), h('small', { class: 'soft' }, d.this_device ? 'This device' : `Last used ${new Date(d.last_seen_at).toLocaleDateString()}`)),
     d.this_device ? null : h('button', { class: 'link', 'aria-label': `Sign out ${d.person}’s ${d.label}`, onclick: act(async () => {
       if (!confirm(`Sign out ${d.person}’s ${d.label}? To use InkLists there again, they need their username and password.`)) return;
       await api('devices/sign-out', { id: d.id }); draw();
     }) }, 'Sign out')))));
   });
+  /** Your own address, for a forgotten password. It counts once the code sent to it comes back. */
+  const emailPart = ({ email, waiting, can_send }) => !can_send && !email ? [] : [h('h2', {}, 'Your email'),
+    h('p', {}, email ?? 'Not added yet.', h('br'), h('small', { class: 'soft' }, 'Only for a link when you forget your password.')),
+    waiting && can_send ? h('p', {}, `A code was sent to ${waiting}. `, h('button', { class: 'link', onclick: () => askCode(waiting) }, 'Type the code')) : null,
+    h('div', { class: 'bar' }, can_send ? h('button', { class: 'link', onclick: askEmail }, email || waiting ? 'Change email' : 'Add email') : null,
+      email ? h('button', { class: 'link', onclick: act(async () => { if (confirm('Remove your email address? If you forget your password, you then have to ask for a link.')) { await api('email/remove'); draw(); } }) }, 'Remove email') : null)].filter(Boolean);
+  /** In a box of its own. Being signed out meanwhile closes it. */
+  const inBox = work => async values => { const f = dialog.firstChild; try { await work(values, () => dialog.open && dialog.firstChild === f); } catch (e) { if (e.status === 401) return signedOut(since); throw e; } };
+  const cancel = () => h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Cancel'));
+  const askEmail = () => ask(h('h2', {}, 'Your email'), form(inBox(async ({ email, password }, open) => {
+    await api('email/change', { email, password });
+    draw();
+    if (open()) askCode(email.trim());
+  }), 'Send me a code', h('label', {}, 'Email address', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 254 })),
+  passwordBox('Your InkLists password', { name: 'password', autocomplete: 'current-password' })), cancel());
+  const askCode = address => ask(h('h2', {}, 'Type the code'), h('p', {}, `It was sent to ${address}, and works for 1 hour. It may be in the spam folder.`), form(inBox(async ({ code }, open) => {
+    await api('email/confirm', { code });
+    if (open()) close();
+    draw(); say('Your email address is saved.');
+  }), 'Save', h('label', {}, 'Code of 6 digits', h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 12 }))), cancel());
   const person = p => menu(p.name,
     [p.joined ? 'New password link' : 'New invite link', p.joined ? 'If they forgot it. Using the link signs out their other devices.' : 'The link you sent before stops working.',
       act(async () => share(p, (await api('people/invite', { id: p.id })).invite))],

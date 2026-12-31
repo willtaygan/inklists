@@ -5,7 +5,7 @@
 set -euo pipefail
 fail() { echo "rollback: $*" >&2; exit 1; }
 (( EUID == 0 )) || fail 'run with sudo.'
-if [[ -z ${INKLISTS_LOCKED:-} ]]; then # back-to-0.9.sh holds it already
+if [[ -z ${INKLISTS_LOCKED:-} ]]; then # back-to-0.10.sh holds it already
     exec 9>/run/lock/inklists-install.lock
     flock -n 9 || fail 'an upgrade is running.'
 fi
