@@ -27,6 +27,10 @@ try {
     await p.getByText('Your email address is saved.').waitFor(); await p.getByRole('button', { name: 'Remove email' }).waitFor(); must((await p.locator('main').innerText()).includes('cat@home.test') && !(await p.locator('main').innerText()).includes('A code was sent'), 'the address is not there'); await p.screenshot({ path: 'test-results/email-settings.png' });
   });
   const q = await page(); await q.goto('/');
+  await job('a tap beside the box keeps what is typed there, and an email address is no username', async () => {
+    await press(p, 'Change email'); await p.getByLabel('Email address').fill('half@'); await p.mouse.click(5, 5); must(await p.getByLabel('Email address').inputValue() === 'half@', 'it is gone'); await press(p, 'Cancel');
+    const o = await page(); await o.goto('/#/forgot'); await o.getByLabel('Username').fill('cat@home.test'); await press(o, 'Email me a link'); await o.getByText('Type your username here, not your email address.').waitFor();
+  });
   await job('someone who forgot their password gets back in by email', async () => {
     await forgot(q); await q.getByRole('heading', { name: 'Forgot password' }).waitFor(); await q.screenshot({ path: 'test-results/email-forgot.png' });
     await q.getByLabel('Username').fill('Cat'); await press(q, 'Email me a link'); await q.getByText('If Cat has added an email address').waitFor(); await q.screenshot({ path: 'test-results/email-sent.png' });

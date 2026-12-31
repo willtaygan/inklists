@@ -61,14 +61,15 @@ people's email addresses and the links emailed to them, so after upgrading again
 
 **After going back to a release from before lists could be private,** new lists made there are visible to everyone.
 
-**Email for forgotten passwords.** InkLists sends through a mailbox you already have, over an encrypted connection (port 465; for another
-port write `smtp.example.com:1465`). `mail-setup` asks for the mailbox's password, checks that it works, and sends nothing.
+**Email for forgotten passwords.** InkLists sends through a mailbox you already have, over an encrypted connection (port 465, not
+587), and signs in with the mailbox's address and its password, or an app password. `mail-setup` asks for the mailbox's password, checks that it works, and sends nothing.
 `sudo inklists-admin mail-test YOU@example.com` sends one email, and `sudo inklists-admin mail-off` stops it all and forgets the mailbox.
 The password is in `/var/lib/inklists/data/mail.json`, which only InkLists and root can read, and in none of the copies. Run `mail-setup`
 again if InkLists moves to another address, because the links hold it.
 
 Then each person adds their own address in the web app: Settings, Your email. It asks for their InkLists password, and for a code sent to
-the address. An admin sees who has added one, not the address. The link in the email works once, for an hour, and signs out that person's other
+the address. An admin sees who has added one, not the address, and
+is told in Settings when InkLists cannot send. The link in the email works once, for an hour, and signs out that person's other
 devices. "Forgot password?" says the same whether or not there is such a person or address. At most 3 emails an hour go to one person, and 60 a
 day in all. New password links from an admin work as before, with or without email.
 
@@ -86,9 +87,9 @@ sudo inklists-admin restore /var/lib/inklists/data/copy.sqlite
 
 If it refuses the copy, do all three steps again with another one. Your lists from before are in `/root/lists-before-restore-…`.
 
-Everyone has to sign in again. A restored copy also brings back people you removed, passwords changed and who saw each list when
+Everyone has to sign in again. A restored copy also brings back people you removed, passwords and email addresses changed, and who saw each list when
 it was made: check Settings, remove whoever should not be there, and send new invites. Everyone should check "Shared with" on
-their private lists. After restoring a copy without passwords, invite everyone; they add
+their private lists, and Your email in Settings. After restoring a copy without passwords, invite everyone; they add
 their email address again.
 
 ## Good to know

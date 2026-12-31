@@ -10,6 +10,7 @@ namespace InkLists;
 final class Mail
 {
     private const NO_SUCH_ADDRESS = 1; // refused because of who it is for: the mailbox itself works
+    public const MAYBE_SENT = 2; // the whole message was handed over, and then no answer came
     private const SECONDS = 12; // for all of it: a phone waits 15 for an answer
 
     private function __construct(private readonly array $to, private readonly string $failed) {}
@@ -99,7 +100,7 @@ final class Mail
         $end = microtime(true) + self::SECONDS;
         $line = @stream_socket_client(($here ? 'tcp' : 'ssl') . "://{$host}:{$port}", $no, $why, 5);
         if (!$line) {
-            throw new \RuntimeException("The mail server could not be reached over a safe connection ({$no})");
+            throw new \RuntimeException("The mail server could not be reached over a safe connection ({$no}). It has to be one that is encrypted from the start, usually port 465, not 587");
         }
         $say = static function (string $step, ?string $words, int $want) use ($line, $end): void {
             if ($words !== null) {
@@ -114,7 +115,11 @@ final class Mail
                 $reply = microtime(true) < $end ? (string)@fgets($line, 2048) : '';
             } while (($reply[3] ?? '') === '-');
             if ((int)$reply !== $want) {
-                throw new \RuntimeException("The mail server said no at {$step} (" . (int)$reply . ')', $step === 'receiver' && $reply[0] === '5' ? self::NO_SUCH_ADDRESS : 0);
+                throw new \RuntimeException("The mail server said no at {$step} (" . (int)$reply . ')', match (true) {
+                    $step === 'receiver' && $reply !== '' && $reply[0] === '5' => self::NO_SUCH_ADDRESS,
+                    $step === 'end of message' && $reply === '' => self::MAYBE_SENT,
+                    default => 0,
+                });
             }
         };
         try {
@@ -125,7 +130,7 @@ final class Mail
                 $say('sender', "MAIL FROM:<{$this->to['address']}>", 250);
                 $say('receiver', "RCPT TO:<{$letter[0]}>", 250);
                 $say('message', 'DATA', 354);
-                $say('message', $letter[1] . "\r\n.", 250);
+                $say('end of message', $letter[1] . "\r\n.", 250);
             }
             @fwrite($line, "QUIT\r\n");
         } finally {

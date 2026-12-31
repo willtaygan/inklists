@@ -48,7 +48,7 @@ export async function call(server, path, body = {}, token, headers = {}) {
 
 /** A mail server on this computer that keeps what it is sent, and sends it nowhere. `wait`: how slow it is; `refuse`: a word to say no to. */
 export async function pretendMail(server) {
-  const box = { letters: [], wait: 0, refuse: null, port: 0 };
+  const box = { letters: [], wait: 0, refuse: null, hangUp: false, port: 0 };
   const post = createServer(c => {
     let rest = '', letter = null, to = '';
     const say = (line, words) => setTimeout(() => c.writable && c.write(words + '\r\n'), /^MAIL/.test(line) ? box.wait : 0);
@@ -58,7 +58,7 @@ export async function pretendMail(server) {
       for (let at; (at = rest.indexOf('\r\n')) >= 0;) {
         const line = rest.slice(0, at); rest = rest.slice(at + 2);
         if (letter !== null && line !== '.') { letter += line + '\n'; continue; }
-        if (letter !== null) { const [head, body] = letter.split('\n\n'); box.letters.push({ to, head, text: Buffer.from(body, 'base64').toString() }); letter = null; say(line, '250 kept'); continue; }
+        if (letter !== null) { const [head, body] = letter.split('\n\n'); box.letters.push({ to, head, text: Buffer.from(body, 'base64').toString() }); letter = null; if (box.hangUp) c.end(); else say(line, '250 kept'); continue; }
         if (box.refuse && line.startsWith(box.refuse)) { say(line, `550 no such mailbox ${to || line}`); continue; }
         if (line.startsWith('RCPT')) to = line.match(/<(.*)>/)[1];
         if (line === 'DATA') letter = '';

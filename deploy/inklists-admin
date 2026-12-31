@@ -5,7 +5,7 @@ set -euo pipefail
 cd /
 host=$(sed -n 's/^host=//p' /etc/inklists.conf 2>/dev/null || true)
 if [[ ${1:-} == mail-setup && $# == 3 && -t 0 ]]; then    # asked for here, so that it is not in the command or its history
-    read -rsp "Password of the mailbox $3 (it does not show while you type): " secret; echo
+    IFS= read -rsp "Password of the mailbox $3 (it does not show while you type): " secret; echo
     exec < <(printf '%s\n' "$secret")
 fi
 exec runuser -u inklists -- env INKLISTS_DB="${INKLISTS_DB:-/var/lib/inklists/data/lists.sqlite}" INKLISTS_SITE="https://$host" php "${INKLISTS_CODE:-/srv/inklists/current}/bin/admin.php" "$@"

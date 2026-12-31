@@ -217,14 +217,14 @@ final class Auth
 
     private function mayMail(string $personId): void
     {
-        $this->attempt(["mail:{$personId}" => [self::MAX_MAILS, self::HOUR], 'mail' => [self::MAX_MAILS_A_DAY, self::DAY]], 'an hour');
+        $this->attempt(["mail:{$personId}" => [self::MAX_MAILS, self::HOUR], 'mail' => [self::MAX_MAILS_A_DAY, self::DAY]], 'an hour or more');
     }
 
     /** Your own address, and one that still waits for its code. */
     public function email(array $me): array
     {
         return ['email' => Db::row($this->pdo, 'SELECT email FROM people WHERE id = ?', [$me['id']])['email'],
-            'waiting' => Db::row($this->pdo, 'SELECT email FROM email_checks WHERE person_id = ? AND expires_at > ?', [$me['id'], Db::nowMs()])['email'] ?? null];
+            'waiting' => Db::row($this->pdo, 'SELECT email FROM email_checks WHERE person_id = ? AND expires_at > ? AND tries < ?', [$me['id'], Db::nowMs(), self::MAX_CODES])['email'] ?? null];
     }
 
     /** Sends a code to a new address, which is not used until that code comes back. Until then the old one stays. */
@@ -241,13 +241,17 @@ final class Auth
         }
         $this->mayMail($me['id']);
         $code = sprintf('%06d', random_int(0, 999_999));
+        $codeHash = password_hash($code, PASSWORD_ARGON2ID, self::COST);
         Db::run($this->pdo, 'INSERT OR REPLACE INTO email_checks(person_id, email, code_hash, expires_at) VALUES (?,?,?,?)',
-            [$me['id'], $email, password_hash($code, PASSWORD_ARGON2ID, self::COST), Db::nowMs() + self::HOUR]);
+            [$me['id'], $email, $codeHash, Db::nowMs() + self::HOUR]);
         try {
             $mail->send($email, 'Your InkLists code', "Hello {$me['name']},\n\nTo use this address for InkLists, type this code in Settings. It works for 1 hour:\n\n{$code}\n\nIf you did not ask for this, ignore this email.\n");
         } catch (\RuntimeException $e) {
-            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ?', [$me['id']]);
             error_log('inklists mail: ' . $e->getMessage());
+            if ($e->getCode() === Mail::MAYBE_SENT) {
+                return; // it may still arrive, and then its code has to work
+            }
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ? AND code_hash = ?', [$me['id'], $codeHash]); // not that of a later try
             throw new HttpError(502, 'not_sent', 'The email could not be sent. Check the address, or try again later.');
         }
     }

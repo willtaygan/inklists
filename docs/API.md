@@ -125,5 +125,6 @@ only they could see: anyone else who uses that name gets `409 was_removed`. Some
 again, until that person has joined or an admin made them a newer link: the reply has a new link, and the earlier one stops working.
 Otherwise it is `409 name_taken`.
 
-For an admin only: `people` (each with `is_admin`, `can_invite`, `joined` and `has_email`, never the address), `people/can-invite {"id", "on": true}` (or `false`), `people/invite {"id"}`
+For an admin only: `people` (each with `is_admin`, `can_invite`, `joined` and `has_email`, never the address; beside it `mail_failed`, `{"at", "why"}` when
+InkLists could not send its last email, otherwise `null`), `people/can-invite {"id", "on": true}` (or `false`), `people/invite {"id"}`
 (a new link, also for a forgotten password), `people/remove {"id"}`.

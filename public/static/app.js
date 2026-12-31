@@ -361,6 +361,7 @@ function forgotScreen() {
   const other = 'No email? Ask the person who runs your family’s InkLists for a link to choose a new password.';
   show('Forgot password', back('#/', 'Sign in'), h('h1', {}, 'Forgot password'), form(async ({ name }) => {
     const here = drawnAt;
+    if (name.includes('@') && !name.includes(' ')) throw new Error('Type your username here, not your email address.');
     await api('password/forgot', { name });
     if (location.hash !== here || signedIn()) return;
     show('Forgot password', back('#/', 'Sign in'), h('h1', {}, 'Look in your email'), h('p', { role: 'status' }, `If ${name} has added an email address to InkLists, a link is on its way there. It works once, for 1 hour. It can take a few minutes, and may be in the spam folder.`), h('p', { class: 'soft' }, other));
@@ -541,7 +542,7 @@ function listScreen(id) {
 
 function ask(...parts) { addStep(); dialog.replaceChildren(...parts.filter(Boolean)); dialog.showModal(); }
 const close = () => dialog.close();
-dialog.addEventListener('click', e => { const box = dialog.querySelector('textarea'); if (e.target === dialog && box?.value === box?.defaultValue) close(); });
+dialog.addEventListener('click', e => { if (e.target === dialog && [...dialog.querySelectorAll('input, textarea')].every(box => box.value === box.defaultValue)) close(); });
 function editBox(heading, value, max, save, ...others) {
   const box = limit(h('textarea', { name: 'text', rows: 2, 'aria-label': heading, enterkeyhint: 'done' }, value), max);
   const f = h('form', { onsubmit: e => { e.preventDefault(); const t = tidy(box.value); close(); if (t && t !== value) save(t); } }, box,
@@ -677,7 +678,7 @@ async function settingsScreen(from) {
   let drawn = false, box, last = 0, asking = false;
   const draw = act(async () => {
     const here = location.hash, mine = ++last;
-    const [{ devices }, { people, mail_failed: failed } = {}, mail] = await Promise.all([api('devices'), me.is_admin ? api('people') : {}, api('email')]).catch(e => {
+    const [{ devices }, { people, mail_failed: failed } = {}, mail] = await Promise.all([api('devices'), me.is_admin ? api('people') : {}, api('email').catch(e => { if (e.status === 401) throw e; return { can_send: false, email: null }; })]).catch(e => {
       if (drawn || e.status === 401) throw e;
       rest.replaceChildren(h('p', { class: 'error', role: 'alert' }, e.message), h('button', { class: 'main', onclick: () => settingsScreen(from) }, 'Try again'));
       return [{}];
@@ -705,13 +706,15 @@ async function settingsScreen(from) {
   const inBox = work => async values => { const f = dialog.firstChild; try { await work(values, () => dialog.open && dialog.firstChild === f); } catch (e) { if (e.status === 401) return signedOut(since); throw e; } };
   const cancel = () => h('div', { class: 'bar' }, h('button', { class: 'link', onclick: close }, 'Cancel'));
   const askEmail = () => ask(h('h2', {}, 'Your email'), form(inBox(async ({ email, password }, open) => {
-    await api('email/change', { email, password });
-    draw();
+    try { await api('email/change', { email, password }); } finally { draw(); } // also without an answer: the code may have been sent
     if (open()) askCode(email.trim());
-  }), 'Send me a code', h('label', {}, 'Email address', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 254 })),
+  }), 'Send me a code', h('input', { name: 'name', autocomplete: 'username', value: me.name, readonly: true, hidden: true }), // whose password it is, for the phone that keeps it
+  h('label', {}, 'Email address', h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, maxlength: 254 })),
   passwordBox('Your InkLists password', { name: 'password', autocomplete: 'current-password' })), cancel());
   const askCode = address => ask(h('h2', {}, 'Type the code'), h('p', {}, `It was sent to ${address}, and works for 1 hour. It may be in the spam folder.`), form(inBox(async ({ code }, open) => {
-    await api('email/confirm', { code });
+    try { await api('email/confirm', { code }); } catch (e) { // the answer to an earlier try may have been lost
+      if (e.status !== 410 || (await api('email')).email !== address) { draw(); throw e; }
+    }
     if (open()) close();
     draw(); say('Your email address is saved.');
   }), 'Save', h('label', {}, 'Code of 6 digits', h('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 12 }))), cancel());

@@ -47,6 +47,11 @@ try {
   check('which is no fault of the mailbox, so admins hear nothing', await failed() === null);
   mail.refuse = 'MAIL'; freely(); await change('ben2@home.test', 'Ben-password'); const told = await failed(); mail.refuse = null;
   check('a mailbox that refuses to send is told to admins, without the address', /sender \(550\)/.test(told?.why) && Math.abs(told.at - Date.now()) < 5000 && !JSON.stringify(told).includes('home.test'), told);
+  freely(); const had = mail.letters.length; mail.hangUp = true; const cut = await change('ben3@home.test', 'Ben-password'); mail.hangUp = false;
+  check('no answer after the whole email was handed over: its code still works', cut.ok && (await call(s, 'email/confirm', { code: codeIn(await mail.next(had + 1)) }, B)).email === 'ben3@home.test', cut);
+  freely(); const h2 = mail.letters.length; await change('ben@home.test', 'Ben-password'); const third = codeIn(await mail.next(h2 + 1)); for (let i = 0; i < 5; i++) await call(s, 'email/confirm', { code: third === '000000' ? '111111' : '000000' }, B);
+  check('after five wrong codes it no longer says that one is waiting', (await call(s, 'email', {}, B)).waiting === null);
+  freely(); const h3 = mail.letters.length; await change('ben@home.test', 'Ben-password'); await call(s, 'email/confirm', { code: codeIn(await mail.next(h3 + 1)) }, B); mail.letters.length = 0; freely();
   await mail.setUp(); check('until it works again', await failed() === null);
   check('the log does not hold the address', /inklists mail: .*receiver \(550\)/.test(s.log()) && !s.log().includes('home.test'), s.log().match(/.*mail.*/g));
 
@@ -102,7 +107,7 @@ try {
   check('a restored one keeps addresses, but no codes or links', runPhp(`$p = InkLists\\Db::open(getenv('DB')); echo json_encode([InkLists\\Db::row($p, 'SELECT count(email) n FROM people')['n'], InkLists\\Db::row($p, 'SELECT count(*) n FROM email_checks')['n'], InkLists\\Db::row($p, 'SELECT count(*) n FROM invites')['n']]);`, { DB: db2 }) === '[2,0,0]');
   await call(s, 'people/remove', { id: people.find(p => p.name === 'Ben').id }, A);
   check('removing someone takes their address', sql("SELECT count(*) n FROM people WHERE email = 'ben@home.test'")[0].n === 0 && sql('SELECT count(*) n FROM email_checks')[0].n === 0);
-  await call(s, 'people/add', { name: 'Ben' }, A); freely(); const m = mail.letters.length; await forgot('Ben'); await pause(300);
+  const anew = (await call(s, 'people/add', { name: 'Ben' }, A)).person.invite; await call(s, 'invite/accept', { invite: anew, password: 'Ben-again-pass', kind: 'app', device: 'x' }); freely(); const m = mail.letters.length; await forgot('Ben'); await pause(300);
   check('and it does not come back with them', mail.letters.length === m);
 
   check('no secret is in the log', !/invite=|home\.test|mailbox-secret|[0-9a-f]{48}/.test(s.log()));
