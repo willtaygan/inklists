@@ -361,6 +361,7 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
     var now by rememberSaveable(stateSaver = keepSharing) { mutableStateOf<Sharing?>(null) }
     var with by rememberSaveable { mutableStateOf("") }
     var chosen by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var lets by rememberSaveable { mutableStateOf(false) } // the others may add people
     var error by remember { mutableStateOf(Say()) }
     var busy by remember { mutableStateOf(false) }
     var inviting by rememberSaveable { mutableStateOf(false) } // went to invite someone: ask again who there is
@@ -372,35 +373,67 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
     }
     val s = now
     val others = s?.people?.filter { it.id != view.meta.me?.id } ?: emptyList()
-    val changed = s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) })
-    fun load() = ask { app.sharing(id).let { s -> if (!changed) { with = s.shared; chosen = s.people.filter { it.sees }.map { it.id } }; now = s; inviting = false } } // a choice not saved yet stays
+    val adds = s?.canAdd // someone else's list, and its maker lets this person add people
+    val other = s != null && (with != s.shared || with == "chosen" && others.any { it.sees != (it.id in chosen) }) // other people than before
+    val flipped = s != null && with == "chosen" && lets != s.othersAdd
+    val changed = if (adds != null) adds.any { it.id in chosen } else other || flipped
+    fun load() = ask { app.sharing(id).let { s ->
+        // A choice not saved yet stays, each part by itself: someone may have been added meanwhile.
+        val ticked = s.canAdd?.map { it.id }?.filter { it in chosen && adds != null }
+        if (!flipped) lets = s.othersAdd
+        if (ticked != null) { with = s.shared; chosen = ticked } else if (!other || !s.canChange) { with = s.shared; chosen = s.people.filter { it.sees }.map { it.id } }
+        now = s; inviting = false
+    } }
     LaunchedEffect(Unit) { if (now == null || inviting) load() }
     LaunchedEffect(app.problem) { if ((now == null || inviting) && app.problem.isEmpty()) load() } // the signal is back
+    fun add() {
+        val people = adds.orEmpty().filter { it.id in chosen }
+        if (people.isEmpty()) { error = Say("Choose at least one person."); return }
+        ask {
+            sent = true
+            app.addPeople(id, people.map { it.id })
+            nav.backFrom(here); app.notice = "Added ${people.joinToString { it.name }}."
+        }
+    }
     fun save() {
         val people = others.map { it.id }.filter { it in chosen }
         if (with == "chosen" && people.isEmpty()) { error = Say("Choose at least one person, or Just me."); return }
         ask {
             sent = true
-            val heard = app.share(id, if (with == "chosen") JsonArray(people.map { JsonPrimitive(it) }) else JsonPrimitive(with))
+            val heard = app.share(id, if (with != "chosen") JsonPrimitive(with) else if (other) JsonArray(people.map { JsonPrimitive(it) }) else null, if (flipped) lets else null) // unchanged people are not sent: someone may have added one since
             nav.backFrom(here); app.notice = if (heard) "Saved. Shared with: ${SHARED.getValue(app.store.view.value.lists[id]?.shared ?: "me")[0]}." else "Saved." // as the server has it: a chosen person may be gone by now
         }
     }
     val unsaved = if (sent) "Leave now? The change may already be saved. The end of the list shows who sees it." else if (changed) "Leave without saving? Who sees this list stays as it was." else "" // read here, not in the effect, so that each letter typed counts
     SideEffect { nav.unsaved = unsaved }
-    Page("Shared with", onBack = nav::askBack, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false) null else ({
+    Page("Shared with", onBack = nav::askBack, error = error, changes = listOf(s == null, error), buttons = if (s?.canChange == false && adds.isNullOrEmpty()) null else ({
         OtherButton("Cancel", nav::askBack)
-        if (s != null) MainButton(if (busy) "Saving…" else "Save", ::save) else MainButton(if (error.text.isEmpty()) "Loading…" else "Try again", ::load)
+        if (adds != null) MainButton(if (busy) "Adding…" else "Add", ::add) else if (s != null) MainButton(if (busy) "Saving…" else "Save", ::save) else MainButton(if (error.text.isEmpty()) "Loading…" else "Try again", ::load)
     })) {
         Words(list.name, bold = true)
         HorizontalLine()
         if (s == null) { if (error.text.isEmpty()) Words("Loading…"); return@Page }
+        val invites = view.meta.me?.invites == true
+        @Composable fun Choice(on: Boolean, name: String, about: String? = null, set: (Boolean) -> Unit) {
+            Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox) { if (!busy) set(it) }.lineBelow().heightIn(min = rowHeight()).padding(start = SIDE + 32.dp, end = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                TriStateCheckboxMMD(ToggleableState(on), onClick = null)
+                if (about != null) TwoLines(name, about, Modifier.weight(1f))
+                else TextMMD(name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        @Composable fun Person(p: Sees) = Choice(p.id in chosen, p.name) { chosen = if (it) chosen + p.id else chosen - p.id }
+        @Composable fun Invite() { if (invites) BigRow("Invite someone") { if (!busy) { inviting = true; nav.open("invite") } } }
         if (!s.canChange) {
-            Words("${s.maker} made this list. You can’t change who sees it.")
+            Words("${s.maker} made this list. " + if (adds != null) "You can add people to it, but not take anyone off." else "You can’t change who sees it.")
             Words("These people see it:")
             for (p in s.people) Words(p.name, bold = true)
+            if (adds == null) return@Page
+            HorizontalLine()
+            Words(if (adds.isEmpty()) "Everyone who uses InkLists is on this list." else "Add people:")
+            for (p in adds) Person(p)
+            Invite()
             return@Page
         }
-        val invites = view.meta.me?.invites == true
         if (others.isEmpty()) Words("Nobody else has been invited yet." + if (invites) "" else " Ask the person who runs your family’s InkLists to invite them.")
         for ((value, words) in SHARED) if (others.isNotEmpty() || value != "chosen") {
             Row(Modifier.fillMaxWidth().selectable(with == value, role = Role.RadioButton) { if (!busy) with = value }.lineBelow().heightIn(min = rowHeight()).padding(horizontal = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -409,13 +442,11 @@ fun SharingPage(app: InkLists, view: View, nav: Nav, id: String) {
             }
         }
         // Last, so that they come and go without moving anything.
-        if (with == "chosen") for (p in others) {
-            Row(Modifier.fillMaxWidth().toggleable(p.id in chosen, role = Role.Checkbox) { if (!busy) chosen = if (it) chosen + p.id else chosen - p.id }.lineBelow().height(rowHeight()).padding(start = SIDE + 32.dp, end = SIDE), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                TriStateCheckboxMMD(ToggleableState(p.id in chosen), onClick = null)
-                TextMMD(p.name, Modifier.weight(1f), fontSize = 18.sp, lineHeight = ROW_LINE_HEIGHT, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+        if (with == "chosen") {
+            for (p in others) Person(p)
+            Choice(lets, "They can add people too", "They can’t take anyone off.") { lets = it }
         }
-        if (invites) BigRow("Invite someone") { if (!busy) { inviting = true; nav.open("invite") } }
+        Invite()
     }
 }
 

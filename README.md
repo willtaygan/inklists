@@ -17,6 +17,8 @@ Can invite other people. That allows nothing else: only an admin can remove peop
 devices, or invite back someone who was removed. Removing someone also stops the invites they sent that nobody has used yet.
 
 **Who sees a list.** Its maker decides, in the list under List settings, Shared with. The others can do everything else to it.
+The maker can also let them add people, with a switch there that starts off. They then see the names of everyone who uses InkLists, and cannot take
+anyone off or share the list with Everyone. Everyone on a list always sees who is on it.
 If the maker is removed, an admin who sees the list can change its sharing. Lists only the maker could see are then hidden, and
 come back if they are invited again under the same username, so give a different person a different one. Other people's lists have
 to be shared with them again. Lists made before this was added stay shared with everyone. The app does not show an admin other
@@ -57,7 +59,7 @@ reloads PHP, which can interrupt a page that another PHP site is making at that 
 
 **An upgrade that changes the database cannot be undone** with `rollback.sh`, which then says so and changes nothing. From 0.11,
 `sudo bash /srv/inklists/current/deploy/back-to-0.10.sh` goes back to 0.10 and keeps all lists, also what was added since. It only forgets
-people's email addresses and the links emailed to them, so after upgrading again they add their address again.
+people's email addresses, the links emailed to them, and which lists let others add people.
 
 **After going back to a release from before lists could be private,** new lists made there are visible to everyone.
 

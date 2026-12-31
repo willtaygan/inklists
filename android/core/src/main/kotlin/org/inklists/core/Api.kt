@@ -5,6 +5,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,8 +57,15 @@ class Api(private val device: String, private val timeoutMs: Int = 15_000) {
     suspend fun sharing(server: String, token: String, list: String): Sharing =
         read { json.decodeFromJsonElement(call(server, "lists/sharing", buildJsonObject { put("id", list) }, token)) }
 
-    /** [with]: "me", "everyone", or the ids of the people chosen. */
-    suspend fun share(server: String, token: String, list: String, with: JsonElement) { call(server, "lists/share", buildJsonObject { put("id", list); put("with", with) }, token) }
+    /** [with]: "me", "everyone", or the ids of the people chosen. [othersAdd]: whether they may add people. Null leaves either as it is. */
+    suspend fun share(server: String, token: String, list: String, with: JsonElement?, othersAdd: Boolean? = null) {
+        call(server, "lists/share", buildJsonObject { put("id", list); with?.let { put("with", it) }; othersAdd?.let { put("others_add", it) } }, token)
+    }
+
+    /** For someone else's list, if its maker allows it: see [Sharing.canAdd]. */
+    suspend fun addPeople(server: String, token: String, list: String, people: List<String>) {
+        call(server, "lists/add-people", buildJsonObject { put("id", list); put("people", JsonArray(people.map { JsonPrimitive(it) })) }, token)
+    }
 
     /** Invites someone new. For those who may: see [Person.invites]. */
     suspend fun invite(server: String, token: String, name: String): Invited {

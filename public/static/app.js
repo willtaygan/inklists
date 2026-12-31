@@ -596,21 +596,15 @@ async function sharingScreen(id) {
     return;
   }
   if (location.hash !== here) return;
-  if (!now.can_change) {
-    return rest.replaceChildren(h('p', { class: 'soft' }, `${now.maker} made this list. You can’t change who sees it.`),
-      h('ul', {}, now.people.map(p => h('li', {}, h('span', { class: 'words' }, p.name)))));
-  }
   const pick = (type, value, checked, ...words) => h('label', { class: 'pick' }, h('input', { type, name: type === 'radio' ? 'with' : 'person', value, checked }), h('span', {}, ...words));
   const others = now.people.filter(p => p.id !== store.meta.me.id);
-  const names = h('div', { class: 'names', role: 'group', 'aria-label': 'People' }, others.map(p => pick('checkbox', p.id, now.shared === 'chosen' && p.sees, p.name)));
   const invite = canInvite(store.meta.me) ? h('button', { class: others.length ? 'link' : 'main', onclick: () => open(`#/settings/${id}`) }, 'Invite someone')
     : h('p', { class: 'soft' }, 'Someone missing? Ask the person who runs your family’s InkLists to invite them.');
-  const f = form(async () => {
-    const data = new FormData(f), choice = data.get('with');
-    if (choice === 'chosen' && !data.getAll('person').length) throw new Error('Choose at least one person, or Just me.');
+  /** Sends it, and goes back to the list. Until it is saved, leaving asks first. */
+  const saving = async (call, body, done) => {
     try {
       unsavedChoice = 'sent'; addStep();
-      await inTurn(id, () => api('lists/share', { id, with: choice === 'chosen' ? data.getAll('person') : choice }));
+      if (call) await inTurn(id, () => api(call, { id, ...body }));
     } catch (e) {
       if (e.status === 401) return signedOut(since);
       if (e.status && f.isConnected) unsavedChoice = chosen() !== first; // it said no
@@ -620,14 +614,43 @@ async function sharingScreen(id) {
     try { await sync(); } catch (e) { if (e.status === 401) return signedOut(since); heard = false; }
     if (!f.isConnected) return; // left meanwhile: another page may have a choice of its own
     unsavedChoice = false;
-    goAndSay(`#/list/${id}`, heard ? `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}` : 'Saved.');
+    goAndSay(`#/list/${id}`, done(heard));
+  };
+  let f, chosen, first;
+  const watch = flip => { first = chosen(); f.addEventListener('change', () => { flip?.(); if (unsavedChoice !== 'sent') unsavedChoice = chosen() !== first; if (unsavedChoice) addStep(); }); };
+  if (!now.can_change) {
+    const add = now.can_add;
+    rest.replaceChildren(h('p', { class: 'soft' }, `${now.maker} made this list. ${add ? 'You can add people to it, but not take anyone off.' : 'You can’t change who sees it.'}`),
+      h('ul', {}, now.people.map(p => h('li', {}, h('span', { class: 'words' }, p.name)))));
+    if (!add) return;
+    if (!add.length) return rest.append(h('p', {}, 'Everyone who uses InkLists is on this list.'), invite);
+    f = form(async () => {
+      const ids = new FormData(f).getAll('person');
+      if (!ids.length) throw new Error('Choose at least one person.');
+      await saving('lists/add-people', { people: ids }, () => `Added ${add.filter(p => ids.includes(p.id)).map(p => p.name).join(', ')}.`);
+    }, 'Add', h('h2', {}, 'Add people'), h('div', { class: 'names', role: 'group', 'aria-label': 'Add people' }, add.map(p => pick('checkbox', p.id, false, p.name))));
+    chosen = () => new FormData(f).getAll('person').join();
+    watch();
+    return rest.append(f, invite);
+  }
+  const letAdd = pick('checkbox', '', now.others_add, 'They can add people too', h('small', { class: 'soft' }, 'They can’t take anyone off.')), lets = letAdd.firstChild;
+  lets.name = 'lets';
+  const names = h('div', { class: 'names', role: 'group', 'aria-label': 'People' }, others.map(p => pick('checkbox', p.id, now.shared === 'chosen' && p.sees, p.name)), letAdd);
+  f = form(async () => {
+    const data = new FormData(f), choice = data.get('with'), people = data.getAll('person');
+    if (choice === 'chosen' && !people.length) throw new Error('Choose at least one person, or Just me.');
+    // Who sees it goes along only if that was changed: someone else may have added a person since this page was opened.
+    // The switch too: it may have been changed on another device.
+    const same = who() === whoFirst && choice === 'chosen', flipped = choice === 'chosen' && lets.checked !== now.others_add;
+    await saving(same && !flipped ? null : 'lists/share', { ...(same ? {} : { with: choice === 'chosen' ? people : choice }), ...(flipped ? { others_add: lets.checked } : {}) },
+      heard => heard ? `Saved. Shared with: ${SHARED[store.view().lists.get(id)?.shared ?? 'me'][0]}` : 'Saved.');
   }, 'Save', h('div', { role: 'radiogroup', 'aria-label': 'Who sees this list' }, Object.entries(SHARED).filter(([value]) => others.length || value !== 'chosen').map(([value, [title, about]]) =>
     pick('radio', value, now.shared === value, title, h('small', { class: 'soft' }, about)))), names);
   const flip = () => { names.hidden = new FormData(f).get('with') !== 'chosen'; };
-  const chosen = () => { const d = new FormData(f), w = d.get('with'); return [w, ...(w === 'chosen' ? d.getAll('person') : [])].join(); }, first = chosen();
-  f.addEventListener('change', () => { flip(); if (unsavedChoice !== 'sent') unsavedChoice = chosen() !== first; if (unsavedChoice) addStep(); });
+  const who = () => { const d = new FormData(f), w = d.get('with'); return [w, ...(w === 'chosen' ? d.getAll('person') : [])].join(); }, whoFirst = who();
+  chosen = () => who() + (names.hidden ? '' : lets.checked);
+  flip(); watch(flip);
   rest.replaceChildren(...(others.length ? [f, invite] : [h('p', {}, 'Nobody else has been invited yet.'), invite, f]));
-  flip();
 }
 function removedScreen(id) {
   const ul = h('ul'), empty = h('p', { class: 'soft' }, 'Nothing was removed in the last 30 days.');

@@ -79,11 +79,13 @@ data class SyncReply(
 )
 
 @Serializable
-data class Sees(val id: String, val name: String, val sees: Boolean)
+data class Sees(val id: String, val name: String, val sees: Boolean = false)
 
-/** Who sees a list. [people]: everybody when this person [canChange] it, otherwise only those who see it. */
+/** Who sees a list. [people]: everybody when this person [canChange] it, otherwise only those who see it.
+ *  [othersAdd]: its maker lets the others on it add people. [canAdd]: whom this person may add that way, or null if they may not. */
 @Serializable
-data class Sharing(val shared: String, val maker: String, @SerialName("can_change") val canChange: Boolean, val people: List<Sees>)
+data class Sharing(val shared: String, val maker: String, @SerialName("can_change") val canChange: Boolean, val people: List<Sees>,
+    @SerialName("others_add") val othersAdd: Boolean = false, @SerialName("can_add") val canAdd: List<Sees>? = null)
 
 /** What this phone knows about itself. `token` is already encrypted when it gets here. */
 @Serializable

@@ -43,6 +43,11 @@ class ServerTest {
         assertEquals("chosen", a.store.view.value.lists.getValue(l).shared); assertEquals(listOf("Scarf"), b.items.values.filter { it.list == l }.map { it.text }); assertFalse(l in c.store.view.value.lists)
         val hears = api.sharing(url, tokens.getValue("B"), l); assertFalse(hears.canChange); assertEquals("A", hears.maker); assertEquals(listOf("A", "B"), hears.people.map { it.name })
         assertEquals("not_your_list", (runCatching { share("B", l) }.exceptionOrNull() as Refused).error)
+        // B may add people only once A allows it.
+        val b1 = tokens.getValue("B"); val cat = listOf(id("C")); assertEquals(null, hears.canAdd)
+        assertEquals("not_your_list", (runCatching { api.addPeople(url, b1, l, cat) }.exceptionOrNull() as Refused).error)
+        api.share(url, tokens.getValue("A"), l, null, true); val may = api.sharing(url, b1, l); assertTrue(may.canAdd!!.any { it.name == "C" }); assertFalse(may.canAdd!!.any { it.name == "B" }); assertEquals(listOf("A", "B"), may.people.map { it.name })
+        api.addPeople(url, b1, l, cat); c.store.sync(); assertTrue(l in c.store.view.value.lists); assertTrue(api.sharing(url, tokens.getValue("A"), l).othersAdd)
     }
 
     @Test fun `the phone hears who may invite people`() = runBlocking {
