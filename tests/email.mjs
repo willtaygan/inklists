@@ -9,7 +9,7 @@ const freely = () => sql('DELETE FROM login_attempts'); // as if the hour had pa
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const tokenIn = l => l.text.match(/#confirm=([0-9a-f]{48})$/m)[1], linkIn = l => l.text.match(/^http\S+$/m)[0];
 try {
-  const A = await person(s, 'Ann', true), B = await person(s, 'Ben');
+  const A = await person(s, 'Ann', true); let B = await person(s, 'Ben');
   const status = async t => { const { email, waiting, can_send } = await call(s, 'email', {}, t); return JSON.stringify([email, waiting, can_send]); };
   const forgot = name => call(s, 'password/forgot', { name });
   const change = (email, password, t = B) => call(s, 'email/change', { email, password }, t);
@@ -40,6 +40,9 @@ try {
   freely(); const h1 = mail.letters.length; await change('ben2@home.test', 'Ben-password'); await change('ben4@home.test', 'Ben-password'); const [older, newer] = [tokenIn(await mail.next(h1 + 1)), tokenIn(await mail.next(h1 + 2))];
   check('only the newest link works', (await confirm(older)).error === 'link_expired' && (await confirm(newer)).email === 'ben4@home.test');
   freely(); const h2 = mail.letters.length; await change('ben2@home.test', 'Ben-password'); await call(s, 'email/remove', {}, B); check('taking the address away ends a waiting link too', (await confirm(tokenIn(await mail.next(h2 + 1)))).error === 'link_expired' && await status(B) === '[null,null,true]');
+  freely(); const hx = mail.letters.length; await change('eve@home.test', 'Ben-password'); const eves = tokenIn(await mail.next(hx + 1)), ben = (await call(s, 'people', {}, A)).people.find(p => p.name === 'Ben').id;
+  B = (await call(s, 'invite/accept', { invite: (await call(s, 'people/invite', { id: ben }, A)).invite, password: 'Ben-password', kind: 'app', device: 'Ben phone' })).token;
+  check('a new password ends an address change that was waiting', (await confirm(eves)).error === 'link_expired' && await status(B) === '[null,null,true]');
   freely(); const h0 = mail.letters.length; await change('ben@home.test', 'Ben-password'); await confirm(tokenIn(await mail.next(h0 + 1)));
   const people = (await call(s, 'people', {}, A)).people;
   check('an admin sees who has an address, but not which', people.find(p => p.name === 'Ben').has_email === true && people.find(p => p.name === 'Ann').has_email === false && !JSON.stringify(people).includes('home.test'));

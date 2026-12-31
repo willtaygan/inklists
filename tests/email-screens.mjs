@@ -10,7 +10,7 @@ let browser;
 try {
   // The screens, on an iPhone
   browser = unhurried(await webkit.launch());
-  const page = async () => { const c = await browser.newContext({ baseURL: s.url, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), p = await c.newPage(); p.setDefaultTimeout(9000); p.on('dialog', d => d.accept()); return p; };
+  const page = async () => { const c = await browser.newContext({ baseURL: s.url, serviceWorkers: 'block', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), p = await c.newPage(); p.setDefaultTimeout(9000); p.on('dialog', d => d.accept()); return p; };
   // The button that sends is where "Forgot password?" was, and the app takes a second tap there within half a second for a double tap. A test types faster than that.
   const forgot = async p => { await press(p, 'Forgot password?'); await p.waitForTimeout(600); };
   const press = (p, name) => p.getByRole('button', { name, exact: true }).click(), job = async (name, work) => { try { await work(); check(name, true); } catch (e) { check(name, false, e.message.slice(0, 600)); } };
@@ -66,15 +66,19 @@ try {
   await job('someone new gives an address while joining, and it counts once the link is opened', async () => {
     freely(); const j = await join(joiner.invite, 'dee@home.test'); await j.screenshot({ path: 'test-results/email-joining.png', fullPage: true }); await press(j, 'Save and open my lists');
     await inLists(j); await j.getByText('Open the link we sent to dee@home.test').waitFor(); await j.screenshot({ path: 'test-results/email-joined.png' });
-    await j.reload(); await j.getByText('Confirm your email').waitFor(); // it keeps asking
+    await j.route('**/api/v1/email', r => r.abort()); await j.reload(); await inLists(j); await j.waitForTimeout(700); must(!await j.getByText('Confirm your email').isVisible(), 'it knows without asking');
+    await j.unroute('**/api/v1/email'); await j.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await j.getByText('Confirm your email').waitFor(); // it keeps asking, also after a bad signal
+    await press(j, 'Settings'); await j.locator('main').getByText('Open the link we sent to dee@home.test').waitFor();
     const c = await confirm(mail.letters.findLast(l => l.to === 'dee@home.test')); await press(c, 'Confirm my email'); await c.getByText('dee@home.test is confirmed for Dee.').waitFor();
+    await j.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await j.getByRole('button', { name: 'Remove email' }).waitFor(); await press(j, 'All lists');
     await j.reload(); await inLists(j); await j.waitForTimeout(700); must(await j.getByText('Confirm your email').count() === 0, 'it still asks');
     await press(j, 'Settings'); await j.locator('main').getByText('dee@home.test').waitFor();
     const { invite } = await call(s, 'people/invite', { id: joiner.id }, ann), again = await join(invite); must(await again.getByLabel(/^Email address/).count() === 0, 'a new password link asks for it too');
   });
   await job('without one they just get in', async () => {
     const j = await join((await call(s, 'people/add', { name: 'Eli' }, ann)).person.invite); await press(j, 'Save and open my lists'); await inLists(j); await j.getByText('Add your email').waitFor();
-    await press(j, 'Not now'); await j.getByText('Add your email').waitFor({ state: 'hidden' }); await press(j, 'Settings'); await press(j, 'All lists'); await j.waitForTimeout(700); must(!await j.getByText('Add your email').isVisible(), 'Not now did not last');
+    let free; const held = new Promise(r => { free = r; }); await j.route('**/api/v1/email', async r => { await held; await r.continue(); }); await j.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await press(j, 'Not now'); await j.getByText('Add your email').waitFor({ state: 'hidden' }); free(); await j.waitForTimeout(500); must(!await j.getByText('Add your email').isVisible(), 'a late answer brought it back'); await j.unroute('**/api/v1/email'); await press(j, 'Settings'); await press(j, 'All lists'); await j.waitForTimeout(700); must(!await j.getByText('Add your email').isVisible(), 'Not now did not last');
     await j.reload(); await j.getByText('Add your email').waitFor(); // opened again
   });
   await job('when the email cannot be sent they still get in, and are told', async () => {

@@ -127,6 +127,7 @@ final class Auth
             Db::run($this->pdo, 'UPDATE invites SET used_at = ? WHERE token_hash = ?', [$now, $person['token_hash']]);
             Db::run($this->pdo, 'DELETE FROM invites WHERE person_id = ? AND token_hash <> ?', [$person['id'], $person['token_hash']]); // an older link must not undo this
             Db::run($this->pdo, 'UPDATE people SET password_hash = ? WHERE id = ?', [$hash, $person['id']]);
+            Db::run($this->pdo, 'DELETE FROM email_checks WHERE person_id = ?', [$person['id']]); // whoever knew the old password may have asked for it
             Db::run($this->pdo, 'UPDATE devices SET revoked_at = ? WHERE person_id = ? AND revoked_at IS NULL', [$now, $person['id']]);
             return $this->newDevice($person, $kind, $label);
         });

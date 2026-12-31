@@ -410,7 +410,7 @@ async function welcome(invite) {
       if (!email || !signedIn() || me.name !== name) return;
       // They are in by now, so a problem with the address is only told, not something to do the page over for.
       try { await api('email/change', { email, password }); } catch (e) { return say(`Your email address was not saved. ${e.message} You can add it in Settings.`); }
-      if (store.meta.since === since) recheckMail(true);
+      if (store.meta.since === since) recheckMail();
     }, 'Save and open my lists',
     h('input', { name: 'name', autocomplete: 'username', value: name, readonly: true, hidden: true }),
     passwordBox('New password, at least 8 characters', { name: 'password', autocomplete: 'new-password', minlength: 8 }),
@@ -436,19 +436,20 @@ passwordBox('Your InkLists password', { name: 'password', autocomplete: 'current
 let mailLater = false, recheckMail = () => {};
 function mailNotice() {
   const box = h('div', { class: 'hint', hidden: true });
-  let last = 0;
+  let last = 0, settled = false; // confirmed, or there is no mailbox: no need to ask again
   const check = async () => {
     const mine = ++last, { since } = store.meta, mail = mailLater ? null : await api('email').catch(() => null); // without a signal it can wait
-    if (mine !== last || !box.isConnected || store.meta.since !== since) return;
+    if (mine !== last || mailLater || !box.isConnected || store.meta.since !== since) return;
+    settled = !!mail && (!mail.can_send || !!mail.email);
     const button = (words, work) => h('button', { class: 'link', onclick: work }, words), { waiting } = mail ?? {};
     steady(() => {
-      box.hidden = !mail?.can_send || !!mail.email;
+      box.hidden = !mail || settled;
       if (!box.hidden) box.replaceChildren(h('p', {}, h('strong', {}, waiting ? 'Confirm your email' : 'Add your email')),
         h('p', {}, waiting ? `Open the link we sent to ${waiting}. It may be in the spam folder.` : 'If you forget your password, InkLists can then send you a link.'),
         h('div', { class: 'bar' }, button(waiting ? 'Send again or change' : 'Add email', () => askEmail(waiting, check)), button('Not now', () => { mailLater = true; box.hidden = true; })));
     });
   };
-  recheckMail = always => { if (box.isConnected && (always || !box.hidden)) check(); };
+  recheckMail = () => { if (box.isConnected && !settled && !mailLater) check(); };
   return [box, check];
 }
 /** A tap is asked for, because some mail programs open links by themselves to look at them. */
@@ -752,7 +753,7 @@ async function settingsScreen(from) {
         await navigator.clipboard.writeText(url); e.target.textContent = 'Copied';
       } }, navigator.share ? 'Share link' : 'Copy link'), h('button', { class: 'link', onclick: close }, 'Close')));
   };
-  let drawn = false, box, last = 0, asking = false;
+  let drawn = false, box, last = 0, asking = false, waits = false;
   const draw = act(async () => {
     const here = location.hash, mine = ++last;
     const [{ devices }, { people, mail_failed: failed } = {}, mail] = await Promise.all([api('devices'), me.is_admin ? api('people') : {}, api('email').catch(e => { if (e.status === 401) throw e; return { can_send: false, email: null }; })]).catch(e => {
@@ -761,7 +762,7 @@ async function settingsScreen(from) {
       return [{}];
     });
     if (!devices || location.hash !== here || mine !== last) return; // a slow answer must not wipe what is typed since
-    drawn = true; box = canInvite(me);
+    drawn = true; box = canInvite(me); waits = !!mail.waiting;
     rest.replaceChildren(...(failed ? [h('p', { class: 'error' }, 'InkLists can’t send email.'), h('p', {}, `Last tried ${new Date(failed.at).toLocaleString()}. ${failed.why}. Until it works again, help someone who forgot their password with Manage, New password link. If the mailbox has a new password, run mail-setup on the server again.`)] : []),
       ...(canInvite(me) ? [h('h2', {}, people ? 'People' : 'Invite someone'), people && h('ul', {}, people.map(p => h('li', {}, h('span', { class: 'words' }, p.name, p.joined ? '' : ' (invited)', mail.can_send && p.joined ? h('small', { class: 'soft' }, h('br'), p.has_email ? 'Email added' : 'No email yet') : null),
       p.id === me.id ? null : h('button', { class: 'link', 'aria-label': `Manage ${p.name}`, onclick: () => person(p) }, 'Manage')))),
@@ -788,6 +789,7 @@ async function settingsScreen(from) {
     ['Remove from InkLists', 'Signs them out everywhere. Lists they shared stay.', () => {
       if (confirm(`Remove ${p.name}? They are signed out everywhere. Lists they shared stay. Lists only they could see are hidden, and come back if you invite them again under the same username.${p.can_invite ? ' Invites they sent that nobody used yet stop working.' : ''}`)) act(async () => { await api('people/remove', { id: p.id }); draw(); })();
     }, 'danger']);
+  recheckMail = () => { if (waits && rest.isConnected && !dialog.open && ![...rest.querySelectorAll('input')].some(i => i.value)) draw(); };
   refresh = () => { // an admin may allow it, or stop it, while this is open
     const now = store.meta.me;
     if (now && drawn && !asking && canInvite(now) !== box) { me = now; asking = true; draw().finally(() => { asking = false; }); } // again next time if it fails
