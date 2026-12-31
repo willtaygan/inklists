@@ -9,6 +9,8 @@ const APP_VERSION = 1; // sent as `app` in every sync reply; no client uses it (
 const SCREENS = [
     '/' => ['app.html', 'text/html; charset=utf-8'],
     '/app.js' => ['app.js', 'text/javascript; charset=utf-8'],
+    '/confirm' => ['confirm.html', 'text/html; charset=utf-8'],
+    '/confirm.js' => ['confirm.js', 'text/javascript; charset=utf-8'],
     '/core.js' => ['core.js', 'text/javascript; charset=utf-8'],
     '/app.css' => ['app.css', 'text/css; charset=utf-8'],
     '/sw.js' => ['sw.js', 'text/javascript; charset=utf-8'],

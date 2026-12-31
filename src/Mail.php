@@ -68,10 +68,10 @@ final class Mail
         return strlen($address) <= 254 && !preg_match('/[\s"<>]/', $address) && filter_var($address, FILTER_VALIDATE_EMAIL) !== false;
     }
 
-    /** @param string $does 'invite' to choose a password, 'confirm' for an address */
-    public function link(string $token, string $does = 'invite'): string
+    /** @param string $page '/#invite=' to choose a password, '/confirm#' for an address */
+    public function link(string $token, string $page = '/#invite='): string
     {
-        return "{$this->to['site']}/#{$does}={$token}"; // after a #, which browsers never send: it is in no log and no referrer
+        return "{$this->to['site']}{$page}{$token}"; // after a #, which browsers never send: it is in no log and no referrer
     }
 
     public function send(string $address, string $subject, string $text): void

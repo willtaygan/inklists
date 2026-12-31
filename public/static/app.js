@@ -299,7 +299,7 @@ function go() {
   const [, page, id] = at.split('/');
   refresh = () => {};
   if (at.startsWith('#invite=')) return welcome(at.slice(8));
-  if (at.startsWith('#confirm=')) return confirmScreen(at.slice(9));
+  if (at.startsWith('#confirm=')) return location.replace(`/confirm#${at.slice(9)}`); // emailed before that was a page of its own
   if (!signedIn()) return page === 'forgot' ? forgotScreen() : signIn();
   draw(page, id);
   const paint = refresh; // from here on; what a page starts with can be tapped at once
@@ -452,17 +452,6 @@ function mailNotice() {
   recheckMail = () => { if (box.isConnected && !settled && !mailLater) check(); };
   return [box, check];
 }
-/** A tap is asked for, because some mail programs open links by themselves to look at them. */
-function confirmScreen(token) {
-  const lists = () => link(signedIn() ? 'Open my lists' : 'Go to sign in', '#/');
-  show('', h('h1', {}, 'InkLists'), h('p', {}, 'Use this email address for InkLists? It is only for a link when you forget your password.'), form(async () => {
-    const here = location.hash;
-    let done;
-    try { done = await api('email/confirm', { token }); } catch (e) { if (e.status !== 410) throw e; if (location.hash === here) show('', h('h1', {}, 'InkLists'), h('p', { class: 'error', role: 'alert' }, e.message), lists()); return; }
-    if (location.hash === here) show('', h('h1', {}, 'Thank you'), h('p', { role: 'status' }, `${done.email} is confirmed for ${done.name}.`), lists());
-  }, 'Confirm my email'));
-}
-
 /** Text that is too long is not cut off without a word: the browser says so by the box, and all of it stays there. */
 function limit(box, max) {
   const check = () => { const over = [...tidy(box.value)].length - max; box.setCustomValidity(over > 0 ? `That is ${over} ${over === 1 ? 'character' : 'characters'} too long. The most is ${max}.` : ''); };
@@ -799,11 +788,13 @@ async function settingsScreen(from) {
 }
 
 // ---- Start ----
-let newer = false;
+let newer = false, touched = false;
+/** Something is open or filled in, also by a password manager, that a reload would lose. */
+const busy = () => dialog.open || [...document.querySelectorAll('input')].some(i => i.value && !i.readOnly);
+for (const kind of ['pointerdown', 'keydown']) addEventListener(kind, () => { touched = true; }, { capture: true, once: true });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hidePasswords(); return clearTimeout(timer); }
-  const typed = [...document.querySelectorAll('input')].some(i => i.value && !i.readOnly);
-  if (newer && !dialog.open && !typed) return location.reload(); // an updated app arrived while this was out of sight
+  if (newer && !busy()) return location.reload(); // an updated app arrived while this was out of sight
   navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
   pump();
   recheckMail(); // the link may have been opened in between
@@ -811,7 +802,10 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('pageshow', e => { if (e.persisted) pump(); });
 if ('serviceWorker' in navigator) {
   const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { newer = had; });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    newer = had;
+    if (newer && !touched && !busy()) location.reload(); // just opened, and nothing done yet: show the new version now
+  });
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 try {
